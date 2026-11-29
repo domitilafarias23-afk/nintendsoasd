@@ -17,7 +17,7 @@ struct VirtualController: View {
                 .position(x: proxy.size.width * 0.13, y: proxy.size.height * 0.67)
 
                 HStack(spacing: 12) {
-                    key("B", .b, diameter: 58)
+                    key("B", N64Button(rawValue: 5)!, diameter: 58)
                     key("A", .a, diameter: 58)
                 }
                 .position(x: proxy.size.width * 0.86, y: proxy.size.height * 0.70)
