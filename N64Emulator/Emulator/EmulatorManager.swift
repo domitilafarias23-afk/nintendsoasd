@@ -10,16 +10,22 @@ final class EmulatorManager: ObservableObject {
     private let bridge = MupenBridge()
 
     func load(_ romURL: URL) {
-        var error: NSError?
-        guard bridge.loadROM(atPath: romURL.path, error: &error) else {
-            errorMessage = error?.localizedDescription ?? "Falha ao iniciar o core."
-            return
+        errorMessage = nil
+
+        do {
+            // Objective-C imports NSError ** as Swift throwing API.
+            try bridge.loadROM(atPath: romURL.path)
+            isRunning = true
+            isPaused = false
+        } catch {
+            isRunning = false
+            isPaused = false
+            errorMessage = error.localizedDescription
         }
-        isRunning = true
-        isPaused = false
     }
 
     func setButton(_ button: N64Button, pressed: Bool) {
+        guard isRunning, !isPaused else { return }
         bridge.setButton(button, pressed: pressed)
     }
 
