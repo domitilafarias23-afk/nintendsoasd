@@ -1,0 +1,20 @@
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, N64Button) {
+    N64ButtonUp, N64ButtonDown, N64ButtonLeft, N64ButtonRight,
+    N64ButtonA, N64ButtonB,
+    N64ButtonCUp, N64ButtonCDown, N64ButtonCLeft, N64ButtonCRight,
+    N64ButtonStart, N64ButtonZ
+};
+
+@interface MupenBridge : NSObject
+@property(nonatomic, readonly, getter=isRunning) BOOL running;
+- (BOOL)loadROMAtPath:(NSString *)path error:(NSError **)error;
+- (void)setButton:(N64Button)button pressed:(BOOL)pressed;
+- (void)setPaused:(BOOL)paused;
+- (void)stop;
+@end
+
+NS_ASSUME_NONNULL_END

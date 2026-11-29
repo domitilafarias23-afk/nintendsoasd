@@ -1,0 +1,34 @@
+name: N64Emulator
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+    ENABLE_BITCODE: NO
+targets:
+  N64Emulator:
+    type: application
+    platform: iOS
+    sources:
+      - path: N64Emulator
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.n64emulator
+        INFOPLIST_FILE: N64Emulator/Supporting/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: N64Emulator/Supporting/N64Emulator-Bridging-Header.h
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        OTHER_LDFLAGS:
+          - "-lc++"
+    dependencies:
+      - package: ZIPFoundation
+packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    from: 0.9.19
