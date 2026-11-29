@@ -1,4 +1,5 @@
-name: Build iOS IPA (unsigned)
+
+name: Build N64 Emulator iOS IPA
 
 on:
   workflow_dispatch:
@@ -13,6 +14,7 @@ jobs:
 
       - name: Check project structure
         run: |
+          echo "Checking project..."
           pwd
           ls -la
           test -f project.yml
@@ -28,8 +30,15 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Check generated project
+        run: |
+          test -d N64Emulator.xcodeproj
+          xcodebuild -list -project N64Emulator.xcodeproj
+
       - name: Build iOS app
         run: |
+          set -e
+
           xcodebuild \
             -project N64Emulator.xcodeproj \
             -scheme N64Emulator \
@@ -40,18 +49,54 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Verify app bundle
+        run: |
+          set -e
+
+          APP="build/Build/Products/Release-iphoneos/N64Emulator.app"
+
+          test -d "$APP"
+          test -f "$APP/Info.plist"
+
+          echo "Checking bundle identifier..."
+          /usr/libexec/PlistBuddy \
+            -c "Print :CFBundleIdentifier" \
+            "$APP/Info.plist"
+
+          echo "Checking executable..."
+          EXECUTABLE=$(/usr/libexec/PlistBuddy \
+            -c "Print :CFBundleExecutable" \
+            "$APP/Info.plist")
+
+          test -f "$APP/$EXECUTABLE"
+
+          echo "App bundle verified."
+
       - name: Package IPA
         run: |
+          set -e
+
           APP="build/Build/Products/Release-iphoneos/N64Emulator.app"
-          test -d "$APP"
+
+          rm -rf ipa
           mkdir -p ipa/Payload
+
           cp -R "$APP" ipa/Payload/
+
           cd ipa
+
           zip -qry ../N64Emulator-unsigned.ipa Payload
+
+          cd ..
+
+          unzip -l N64Emulator-unsigned.ipa
+
+          test -s N64Emulator-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: N64Emulator-unsigned-IPA
           path: N64Emulator-unsigned.ipa
-
+          if-no-files-found: error
+          retention-days: 7
