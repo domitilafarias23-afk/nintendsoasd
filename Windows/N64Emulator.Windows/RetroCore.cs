@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using NAudio.Wave;
@@ -52,7 +51,7 @@ internal sealed class RetroCore : IDisposable
     private delegate short InputStateCallback(uint port, uint device, uint index, uint id);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void RetroLogCallback(int level, IntPtr format);
+    private delegate IntPtr GetNativeLogCallback();
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void SetEnvironment(EnvironmentCallback callback);
@@ -156,9 +155,10 @@ internal sealed class RetroCore : IDisposable
     private readonly AudioSampleBatchCallback _audioBatchCallback;
     private readonly InputPollCallback _inputPollCallback;
     private readonly InputStateCallback _inputStateCallback;
-    private readonly RetroLogCallback _logCallback;
 
     private IntPtr _library;
+    private IntPtr _logBridgeLibrary;
+    private IntPtr _nativeLogCallback;
     private IntPtr _systemDirectory;
     private IntPtr _saveDirectory;
     private GCHandle _romPin;
@@ -200,7 +200,6 @@ internal sealed class RetroCore : IDisposable
         _audioBatchCallback = AudioSampleBatch;
         _inputPollCallback = static () => { };
         _inputStateCallback = InputState;
-        _logCallback = LogMessage;
     }
 
     public void LoadRom(string romPath, byte[] romBytes)
@@ -301,6 +300,15 @@ internal sealed class RetroCore : IDisposable
 
     private void LoadLibraryAndBind()
     {
+        string bridgePath = ExtractEmbeddedDll(
+            "N64Emulator.NativeLogBridge.dll", "retro_log_bridge.dll");
+        _logBridgeLibrary = NativeLibrary.Load(bridgePath);
+        var getLogCallback = Marshal.GetDelegateForFunctionPointer<GetNativeLogCallback>(
+            NativeLibrary.GetExport(_logBridgeLibrary, "retro_log_bridge_get_callback"));
+        _nativeLogCallback = getLogCallback();
+        if (_nativeLogCallback == IntPtr.Zero)
+            throw new InvalidOperationException("A ponte nativa de log não forneceu um callback válido.");
+
         string corePath = ExtractCoreDll();
         _library = NativeLibrary.Load(corePath);
 
@@ -325,22 +333,21 @@ internal sealed class RetroCore : IDisposable
     private T Export<T>(string symbol) where T : Delegate =>
         Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(_library, symbol));
 
-    private static string ExtractCoreDll()
+    private static string ExtractCoreDll() =>
+        ExtractEmbeddedDll("N64Emulator.Mupen64Plus.dll",
+            $"mupen64plus_next_libretro-{System.Environment.ProcessId}-{Guid.NewGuid():N}.dll");
+
+    private static string ExtractEmbeddedDll(string resourceName, string fileName)
     {
         string folder = Path.Combine(
             System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
             "N64 Emulator", "Core");
         Directory.CreateDirectory(folder);
-        // Give each process its own native DLL filename. Windows keeps a loaded
-        // native module mapped and may deny writes to that file; never overwrite a
-        // shared DLL path while another emulator instance may still be using it.
-        string path = Path.Combine(folder,
-            $"mupen64plus_next_libretro-{System.Environment.ProcessId}-{Guid.NewGuid():N}.dll");
+        string path = Path.Combine(folder, fileName);
 
-        using Stream? source = Assembly.GetExecutingAssembly()
-            .GetManifestResourceStream("N64Emulator.Mupen64Plus.dll");
+        using Stream? source = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
         if (source is null)
-            throw new FileNotFoundException("O núcleo Mupen64Plus-Next não foi incluído neste executável.");
+            throw new FileNotFoundException($"O recurso nativo {resourceName} não foi incluído neste executável.");
 
         string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -354,7 +361,6 @@ internal sealed class RetroCore : IDisposable
             }
             catch (IOException) when (File.Exists(path))
             {
-                // Another emulator instance extracted the same core first.
                 File.Delete(temporaryPath);
             }
         }
@@ -460,12 +466,12 @@ internal sealed class RetroCore : IDisposable
                 if (data != IntPtr.Zero) Marshal.WriteInt32(data, 0);
                 return data != IntPtr.Zero;
 
-            // Libretro's retro_log_printf_t is variadic (printf-style).
-            // A fixed-signature managed delegate is not ABI-safe for this callback.
-            // Do not advertise the optional log interface until a native varargs
-            // trampoline is provided; this avoids entering an unsafe managed thunk.
+            // Libretro's printf-style callback is variadic. Supply a real native
+            // C trampoline rather than exposing a fixed-signature managed delegate.
             case EnvironmentGetLogInterface:
-                return false;
+                if (data == IntPtr.Zero || _nativeLogCallback == IntPtr.Zero) return false;
+                Marshal.WriteIntPtr(data, _nativeLogCallback);
+                return true;
 
             case EnvironmentSetInputDescriptors:
             case EnvironmentSetControllerInfo:
@@ -525,14 +531,6 @@ internal sealed class RetroCore : IDisposable
             return _fastRenderer ? "Unfiltered" : "Filtered";
         if (key.EndsWith("-angrylion-overscan", StringComparison.Ordinal)) return "disabled";
         return null;
-    }
-
-    private void LogMessage(int level, IntPtr format)
-    {
-        if (format == IntPtr.Zero) return;
-        string? message = Marshal.PtrToStringUTF8(format);
-        if (!string.IsNullOrWhiteSpace(message))
-            Debug.WriteLine("[Mupen64Plus] " + message);
     }
 
     private void VideoRefresh(IntPtr data, uint width, uint height, UIntPtr pitchValue)
@@ -629,6 +627,13 @@ internal sealed class RetroCore : IDisposable
         {
             NativeLibrary.Free(_library);
             _library = IntPtr.Zero;
+        }
+
+        if (_logBridgeLibrary != IntPtr.Zero)
+        {
+            NativeLibrary.Free(_logBridgeLibrary);
+            _logBridgeLibrary = IntPtr.Zero;
+            _nativeLogCallback = IntPtr.Zero;
         }
     }
 }
