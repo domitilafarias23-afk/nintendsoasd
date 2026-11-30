@@ -1,0 +1,41 @@
+name: Build Mupen64Plus-Next iOS Core
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios-arm64-core:
+    name: Compile N64 core for iPhone (ARM64)
+    runs-on: macos-latest
+    steps:
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Checkout Mupen64Plus-Next with submodules
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch develop --recurse-submodules \
+            https://github.com/libretro/mupen64plus-libretro-nx.git core
+          cd core
+          git submodule status
+
+      - name: Build static iOS ARM64 core
+        working-directory: core
+        run: |
+          set -euo pipefail
+          make -j"$(sysctl -n hw.ncpu)" \
+            platform=ios-arm64 \
+            STATIC_LINKING=1
+          test -s mupen64plus_next_libretro_ios.a
+          file mupen64plus_next_libretro_ios.a
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Publish core archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: mupen64plus-next-ios-arm64-core
+          path: core/mupen64plus_next_libretro_ios.a
+          if-no-files-found: error
+          retention-days: 7
