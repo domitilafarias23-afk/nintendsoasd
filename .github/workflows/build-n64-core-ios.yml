@@ -27,7 +27,7 @@ jobs:
           cd core
           # Initialize only the core's direct submodules; do not recurse into
           # unrelated/stale nested gitlinks.
-          git submodule update --init --depth 1
+          git -c submodule.recurse=false submodule update --init --depth 1
           git submodule status
 
       - name: Build static iOS ARM64 core (GLES3)
