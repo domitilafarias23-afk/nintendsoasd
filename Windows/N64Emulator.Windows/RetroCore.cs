@@ -331,13 +331,11 @@ internal sealed class RetroCore : IDisposable
             System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
             "N64 Emulator", "Core");
         Directory.CreateDirectory(folder);
-        string path = Path.Combine(folder, "mupen64plus_next_libretro.dll");
-
-        // Reuse the extracted core. Windows locks a native DLL while it is loaded,
-        // so recreating the same file on every launch can fail after a previous
-        // instance is still shutting down or another instance is running.
-        if (File.Exists(path))
-            return path;
+        // Give each process its own native DLL filename. Windows keeps a loaded
+        // native module mapped and may deny writes to that file; never overwrite a
+        // shared DLL path while another emulator instance may still be using it.
+        string path = Path.Combine(folder,
+            $"mupen64plus_next_libretro-{Environment.ProcessId}-{Guid.NewGuid():N}.dll");
 
         using Stream? source = Assembly.GetExecutingAssembly()
             .GetManifestResourceStream("N64Emulator.Mupen64Plus.dll");
