@@ -8,9 +8,11 @@ internal sealed class EmulationLoop : IDisposable
     private readonly RetroCore _core;
     private readonly ConcurrentQueue<Action> _commands = new();
     private readonly AutoResetEvent _wake = new(false);
+    private readonly ManualResetEventSlim _initialized = new(false);
     private Thread? _thread;
     private volatile bool _running;
     private volatile bool _paused;
+    private Exception? _startupException;
     private long _frameTimeBits;
 
     public bool IsPaused => _paused;
@@ -19,18 +21,28 @@ internal sealed class EmulationLoop : IDisposable
 
     public EmulationLoop(RetroCore core) => _core = core;
 
-    public void Start()
+    // Initialize, load the ROM and run every frame on this same thread.
+    // Libretro cores are not guaranteed to be thread-safe across lifecycle calls.
+    public void Start(Action initialize)
     {
         if (_running) return;
+
+        _startupException = null;
+        _initialized.Reset();
         _running = true;
-        _thread = new Thread(Loop)
+        _thread = new Thread(() => Loop(initialize))
         {
             IsBackground = true,
             Name = "N64 emulation thread",
-            // Do not starve Windows or other applications on older PCs.
             Priority = ThreadPriority.Normal
         };
         _thread.Start();
+
+        // Keep the UI flow synchronous until the core has finished loading.
+        // The native core is already running on its dedicated emulation thread.
+        _initialized.Wait();
+        if (_startupException is not null)
+            throw new InvalidOperationException("Não foi possível inicializar o núcleo do Nintendo 64.", _startupException);
     }
 
     public void SetPaused(bool paused)
@@ -54,10 +66,15 @@ internal sealed class EmulationLoop : IDisposable
         return completion.Task;
     }
 
-    private void Loop()
+    private void Loop(Action initialize)
     {
+        bool startupSucceeded = false;
         try
         {
+            initialize();
+            startupSucceeded = true;
+            _initialized.Set();
+
             long frameTicks = Math.Max(1, (long)(Stopwatch.Frequency / Math.Clamp(_core.TargetFPS, 30, 60)));
             long deadline = Stopwatch.GetTimestamp();
 
@@ -85,7 +102,6 @@ internal sealed class EmulationLoop : IDisposable
                 long remaining = deadline - Stopwatch.GetTimestamp();
                 if (remaining > 0)
                 {
-                    // Yield the CPU instead of busy-spinning; this matters on low-end PCs.
                     int waitMs = Math.Clamp((int)(remaining * 1000.0 / Stopwatch.Frequency), 1, 10);
                     _wake.WaitOne(waitMs);
                 }
@@ -98,22 +114,44 @@ internal sealed class EmulationLoop : IDisposable
         catch (Exception ex)
         {
             _running = false;
-            try { Faulted?.Invoke(ex); } catch { }
+            if (!startupSucceeded)
+            {
+                _startupException = ex;
+                // A partially initialized core must be torn down on the same thread.
+                try { _core.Dispose(); } catch { }
+                _initialized.Set();
+            }
+            else
+            {
+                try { Faulted?.Invoke(ex); } catch { }
+            }
         }
     }
 
-    public void Stop()
+    public void Stop(Action? shutdown = null)
     {
+        Thread? thread = _thread;
+
+        // Run retro_unload_game/retro_deinit on the emulation thread before it exits.
+        if (shutdown is not null && _running && thread is not null && thread != Thread.CurrentThread)
+        {
+            try
+            {
+                InvokeAsync(() =>
+                {
+                    shutdown();
+                    return true;
+                }).GetAwaiter().GetResult();
+            }
+            catch { }
+        }
+
         _running = false;
         _wake.Set();
 
-        Thread? thread = _thread;
         if (thread is not null && thread != Thread.CurrentThread)
-        {
-            // Never unload the native core while retro_run may still be executing.
-            // A timed join here could dispose the DLL underneath the emulation thread.
             thread.Join();
-        }
+
         _thread = null;
     }
 
@@ -121,5 +159,6 @@ internal sealed class EmulationLoop : IDisposable
     {
         Stop();
         _wake.Dispose();
+        _initialized.Dispose();
     }
 }
