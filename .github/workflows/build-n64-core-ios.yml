@@ -19,9 +19,15 @@ jobs:
       - name: Checkout Mupen64Plus-Next with submodules
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch develop --recurse-submodules \
+          # Clone the core without recursively traversing every nested submodule.
+          # The upstream tree currently contains a stale nested gitlink for
+          # mupen64plus-rsp-paraLLEl/lightning/gnulib that has no .gitmodules entry.
+          git clone --depth 1 --branch develop \
             https://github.com/libretro/mupen64plus-libretro-nx.git core
           cd core
+          # Initialize only the core's direct submodules; do not recurse into
+          # unrelated/stale nested gitlinks.
+          git submodule update --init --depth 1
           git submodule status
 
       - name: Build static iOS ARM64 core (GLES3)
