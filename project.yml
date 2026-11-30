@@ -35,6 +35,8 @@ targets:
           - "-lc++"
           - "-lmupen64plus_next_libretro_ios"
           - "-framework"
+          - "AudioToolbox"
+          - "-framework"
           - "OpenGLES"
           - "-framework"
           - "GLKit"
