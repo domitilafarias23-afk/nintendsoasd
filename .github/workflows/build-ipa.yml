@@ -45,9 +45,13 @@ jobs:
           test -s Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a
           test -s Vendor/Mupen64Plus/libretro.h
 
+          # Xcode -lNAME searches for libNAME.a; normalize the artifact name.
+          mv Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a \
+            Vendor/Mupen64Plus/libmupen64plus_next_libretro_ios.a
+
           echo "Core artifact downloaded from workflow run: $CORE_RUN_ID"
-          file Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a
-          xcrun lipo -info Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a
+          file Vendor/Mupen64Plus/libmupen64plus_next_libretro_ios.a
+          xcrun lipo -info Vendor/Mupen64Plus/libmupen64plus_next_libretro_ios.a
 
       - name: Check project structure
         run: |
