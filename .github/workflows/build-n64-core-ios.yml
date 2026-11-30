@@ -43,6 +43,18 @@ jobs:
               raise SystemExit("Expected legacy libpng Apple condition was not found")
           p.write_text(s.replace(old, new, 1))
           PY
+          # The bundled zlib also mistakes modern Apple targets for classic
+          # Mac OS and replaces the real fdopen() declaration with a macro.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("custom/dependencies/libzlib/zutil.h")
+          s = p.read_text()
+          old = "#      ifndef fdopen"
+          new = "#      if !defined(fdopen) && !defined(__APPLE__)"
+          if old not in s:
+              raise SystemExit("Expected legacy zlib fdopen guard was not found")
+          p.write_text(s.replace(old, new, 1))
+          PY
 
       - name: Build static iOS ARM64 core (GLES3)
         working-directory: core
