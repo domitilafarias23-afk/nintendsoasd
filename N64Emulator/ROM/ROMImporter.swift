@@ -35,7 +35,7 @@ enum ROMImporter {
                 baseName: source.deletingPathExtension().lastPathComponent,
                 extension: source.pathExtension.lowercased()
             )
-            try source.copyItem(to: target)
+            try FileManager.default.copyItem(at: source, to: target)
             return target
 
         case "zip":

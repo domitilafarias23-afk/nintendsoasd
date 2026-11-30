@@ -82,15 +82,26 @@ struct SaveStatePanel: View {
                     .opacity(selectedInfo?.isAvailable == true ? 1 : 0.42)
                 }
 
-                HStack {
+                HStack(spacing: 12) {
                     Text(emulator.saveStateNotice ?? "Selecione um slot. A imagem mostra o ponto em que o jogo foi salvo.")
                         .font(.system(size: 9, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.72))
                         .lineLimit(2)
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 4)
+
                     Button {
                         onClose()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+                            emulator.tapStartButton()
+                        }
                     } label: {
+                        Label("START NO JOGO", systemImage: "gamecontroller.fill")
+                            .font(.system(size: 9, weight: .black, design: .rounded))
+                            .foregroundStyle(.cyan)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onClose) {
                         Label("CONTINUAR", systemImage: "play.fill")
                             .font(.system(size: 9, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
