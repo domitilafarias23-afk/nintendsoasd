@@ -387,8 +387,15 @@ internal sealed class RetroCore : IDisposable
 
     private void LoadLibraryAndBind()
     {
+        string nativeRoot = Path.Combine(
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
+            "N64 Emulator", "Core");
+        string nativeFolder = Path.Combine(nativeRoot,
+            $"instance-{System.Environment.ProcessId}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(nativeFolder);
+
         string bridgePath = ExtractEmbeddedDll(
-            "N64Emulator.NativeLogBridge.dll", "retro_log_bridge.dll");
+            "N64Emulator.NativeLogBridge.dll", "retro_log_bridge.dll", nativeFolder);
         _logBridgeLibrary = NativeLibrary.Load(bridgePath);
         var getLogCallback = Marshal.GetDelegateForFunctionPointer<GetNativeLogCallback>(
             NativeLibrary.GetExport(_logBridgeLibrary, "retro_log_bridge_get_callback"));
@@ -403,8 +410,8 @@ internal sealed class RetroCore : IDisposable
         _invokeNativeBoolArg = Marshal.GetDelegateForFunctionPointer<InvokeNativeBoolArg>(
             NativeLibrary.GetExport(_logBridgeLibrary, "retro_log_bridge_invoke_bool_arg"));
 
-        string corePath = ExtractCoreDll();
-        _ = ExtractEmbeddedDll("N64Emulator.LibWinPThread.dll", "libwinpthread-1.dll");
+        string corePath = ExtractCoreDll(nativeFolder);
+        _ = ExtractEmbeddedDll("N64Emulator.LibWinPThread.dll", "libwinpthread-1.dll", nativeFolder);
         _library = LoadLibraryEx(corePath, IntPtr.Zero, LoadWithAlteredSearchPath);
         if (_library == IntPtr.Zero)
         {
@@ -435,16 +442,12 @@ internal sealed class RetroCore : IDisposable
     private T Export<T>(string symbol) where T : Delegate =>
         Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(_library, symbol));
 
-    private static string ExtractCoreDll() =>
+    private static string ExtractCoreDll(string folder) =>
         ExtractEmbeddedDll("N64Emulator.Mupen64Plus.dll",
-            $"mupen64plus_next_libretro-{System.Environment.ProcessId}-{Guid.NewGuid():N}.dll");
+            $"mupen64plus_next_libretro-{System.Environment.ProcessId}-{Guid.NewGuid():N}.dll", folder);
 
-    private static string ExtractEmbeddedDll(string resourceName, string fileName)
+    private static string ExtractEmbeddedDll(string resourceName, string fileName, string folder)
     {
-        string folder = Path.Combine(
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
-            "N64 Emulator", "Core");
-        Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, fileName);
 
         using Stream? source = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
