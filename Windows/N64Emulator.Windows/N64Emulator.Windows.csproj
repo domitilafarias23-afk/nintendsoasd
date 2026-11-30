@@ -21,5 +21,8 @@
     <EmbeddedResource Include="Assets/retro_log_bridge.dll"
                       LogicalName="N64Emulator.NativeLogBridge.dll"
                       Condition="Exists('Assets/retro_log_bridge.dll')" />
+    <EmbeddedResource Include="Assets/libwinpthread-1.dll"
+                      LogicalName="N64Emulator.LibWinPThread.dll"
+                      Condition="Exists('Assets/libwinpthread-1.dll')" />
   </ItemGroup>
 </Project>
