@@ -96,11 +96,11 @@ internal sealed class RetroCore : IDisposable
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
-    private delegate bool Serialize(IntPtr data, UIntPtr size);
+    private delegate bool RetroSerializeFn(IntPtr data, UIntPtr size);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
-    private delegate bool Unserialize(IntPtr data, UIntPtr size);
+    private delegate bool RetroUnserializeFn(IntPtr data, UIntPtr size);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void GetSystemAVInfo(IntPtr info);
@@ -181,8 +181,8 @@ internal sealed class RetroCore : IDisposable
     private UnloadGame? _unloadGame;
     private SetControllerPortDevice? _setControllerPortDevice;
     private SerializeSize? _serializeSize;
-    private Serialize? _serialize;
-    private Unserialize? _unserialize;
+    private RetroSerializeFn? _serialize;
+    private RetroUnserializeFn? _unserialize;
     private GetSystemAVInfo? _getSystemAVInfo;
 
     public event Action<byte[], int, int, int>? FrameAvailable;
@@ -317,8 +317,8 @@ internal sealed class RetroCore : IDisposable
         _unloadGame = Export<UnloadGame>("retro_unload_game");
         _setControllerPortDevice = Export<SetControllerPortDevice>("retro_set_controller_port_device");
         _serializeSize = Export<SerializeSize>("retro_serialize_size");
-        _serialize = Export<Serialize>("retro_serialize");
-        _unserialize = Export<Unserialize>("retro_unserialize");
+        _serialize = Export<RetroSerializeFn>("retro_serialize");
+        _unserialize = Export<RetroUnserializeFn>("retro_unserialize");
         _getSystemAVInfo = Export<GetSystemAVInfo>("retro_get_system_av_info");
     }
 
