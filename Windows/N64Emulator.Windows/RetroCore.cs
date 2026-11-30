@@ -460,12 +460,11 @@ internal sealed class RetroCore : IDisposable
                 if (data != IntPtr.Zero) Marshal.WriteInt32(data, 0);
                 return data != IntPtr.Zero;
 
+            // Libretro's retro_log_printf_t is variadic (printf-style).
+            // A fixed-signature managed delegate is not ABI-safe for this callback.
+            // Do not advertise the optional log interface until a native varargs
+            // trampoline is provided; this avoids entering an unsafe managed thunk.
             case EnvironmentGetLogInterface:
-                if (data != IntPtr.Zero)
-                {
-                    Marshal.WriteIntPtr(data, Marshal.GetFunctionPointerForDelegate(_logCallback));
-                    return true;
-                }
                 return false;
 
             case EnvironmentSetInputDescriptors:
