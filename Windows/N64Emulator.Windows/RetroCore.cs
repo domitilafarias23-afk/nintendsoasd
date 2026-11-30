@@ -333,13 +333,39 @@ internal sealed class RetroCore : IDisposable
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, "mupen64plus_next_libretro.dll");
 
+        // Reuse the extracted core. Windows locks a native DLL while it is loaded,
+        // so recreating the same file on every launch can fail after a previous
+        // instance is still shutting down or another instance is running.
+        if (File.Exists(path))
+            return path;
+
         using Stream? source = Assembly.GetExecutingAssembly()
             .GetManifestResourceStream("N64Emulator.Mupen64Plus.dll");
         if (source is null)
             throw new FileNotFoundException("O núcleo Mupen64Plus-Next não foi incluído neste executável.");
 
-        using var target = File.Create(path);
-        source.CopyTo(target);
+        string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var target = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                source.CopyTo(target);
+
+            try
+            {
+                File.Move(temporaryPath, path, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // Another emulator instance extracted the same core first.
+                File.Delete(temporaryPath);
+            }
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+                File.Delete(temporaryPath);
+        }
+
         return path;
     }
 
