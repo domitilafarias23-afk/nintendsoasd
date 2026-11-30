@@ -111,6 +111,17 @@ jobs:
 
           test -f "$APP/$EXECUTABLE"
 
+          echo "Checking that Libretro core symbols are inside the app executable..."
+          xcrun nm -gU "$APP/$EXECUTABLE" > linked-core-symbols.txt
+          for symbol in _retro_api_version _retro_init _retro_run _retro_load_game _retro_set_video_refresh _retro_set_input_state; do
+            if ! grep -q "$symbol" linked-core-symbols.txt; then
+              echo "Missing linked Libretro symbol: $symbol"
+              exit 1
+            fi
+          done
+          ls -lh "$APP/$EXECUTABLE"
+          echo "Libretro core symbols verified in app executable."
+
           echo "App bundle verified."
 
       - name: Package IPA
