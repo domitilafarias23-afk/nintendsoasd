@@ -18,5 +18,8 @@
     <EmbeddedResource Include="Assets/mupen64plus_next_libretro.dll"
                       LogicalName="N64Emulator.Mupen64Plus.dll"
                       Condition="Exists('Assets/mupen64plus_next_libretro.dll')" />
+    <EmbeddedResource Include="Assets/retro_log_bridge.dll"
+                      LogicalName="N64Emulator.NativeLogBridge.dll"
+                      Condition="Exists('Assets/retro_log_bridge.dll')" />
   </ItemGroup>
 </Project>
