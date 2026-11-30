@@ -24,8 +24,20 @@ targets:
         SUPPORTS_MACCATALYST: NO
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Vendor/Mupen64Plus"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Vendor/Mupen64Plus"
         OTHER_LDFLAGS:
+          - "$(inherited)"
           - "-lc++"
+          - "-lmupen64plus_next_libretro_ios"
+          - "-framework"
+          - "OpenGLES"
+          - "-framework"
+          - "GLKit"
     dependencies:
       - package: ZIPFoundation
 packages:
