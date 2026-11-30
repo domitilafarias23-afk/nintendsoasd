@@ -328,7 +328,7 @@ internal sealed class RetroCore : IDisposable
     private static string ExtractCoreDll()
     {
         string folder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
             "N64 Emulator", "Core");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, "mupen64plus_next_libretro.dll");
@@ -346,7 +346,7 @@ internal sealed class RetroCore : IDisposable
     private void PrepareDirectories()
     {
         string root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
             "N64 Emulator");
         string system = Path.Combine(root, "System");
         string save = Path.Combine(root, "Saves");
