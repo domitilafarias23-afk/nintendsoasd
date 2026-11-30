@@ -60,13 +60,16 @@ jobs:
           test -s mupen64plus_next_libretro.dll
           mkdir -p "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets"
           cp mupen64plus_next_libretro.dll "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets/mupen64plus_next_libretro.dll"
-          ls -lh "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets/mupen64plus_next_libretro.dll"
+          cp "$MINGW_PREFIX/bin/libwinpthread-1.dll" "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets/libwinpthread-1.dll"
+          echo "Import table of the core:"
+          objdump -p mupen64plus_next_libretro.dll | grep "DLL Name" || true
+          ls -lh "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets/mupen64plus_next_libretro.dll" "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets/libwinpthread-1.dll"
 
       - name: Build native variadic log callback bridge
         shell: cmd
         run: |
           if not exist Windows\N64Emulator.Windows\Assets mkdir Windows\N64Emulator.Windows\Assets
-          cl /nologo /LD /O2 /W4 /D_CRT_SECURE_NO_WARNINGS Windows\N64Emulator.Windows\NativeLogBridge.c /link /OUT:Windows\N64Emulator.Windows\Assets\retro_log_bridge.dll
+          cl /nologo /LD /O2 /W4 /MT /D_CRT_SECURE_NO_WARNINGS Windows\N64Emulator.Windows\NativeLogBridge.c /link /OUT:Windows\N64Emulator.Windows\Assets\retro_log_bridge.dll
           if errorlevel 1 exit /b 1
 
       - name: Restore
