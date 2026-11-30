@@ -154,7 +154,8 @@ internal sealed class MainForm : Form
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
             Margin = new Padding(4, 0, 4, 0),
-            Cursor = Cursors.Hand
+            Cursor = Cursors.Hand,
+            TabStop = false
         };
     }
 
@@ -188,6 +189,7 @@ internal sealed class MainForm : Form
             _hud.Visible = _settings.ShowHUD;
             _settings.Save();
             e.Handled = true;
+            e.SuppressKeyPress = true;
             return;
         }
 
@@ -195,13 +197,37 @@ internal sealed class MainForm : Form
         {
             ShowControls();
             e.Handled = true;
+            e.SuppressKeyPress = true;
             return;
         }
 
         _keyboard.SetKey(e.KeyCode, true);
+
+        // Do not let Enter/Space activate whichever toolbar button has focus.
+        // The same key event is still recorded above and reaches the N64 core.
+        if (IsEmulatorKey(e.KeyCode))
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
     }
 
-    private void MainFormKeyUp(object? sender, KeyEventArgs e) => _keyboard.SetKey(e.KeyCode, false);
+    private void MainFormKeyUp(object? sender, KeyEventArgs e)
+    {
+        _keyboard.SetKey(e.KeyCode, false);
+        if (IsEmulatorKey(e.KeyCode))
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+    }
+
+    private static bool IsEmulatorKey(Keys key) =>
+        key is Keys.W or Keys.A or Keys.S or Keys.D
+            or Keys.Space or Keys.ControlKey or Keys.Z
+            or Keys.I or Keys.J or Keys.K or Keys.L
+            or Keys.Q or Keys.E or Keys.Enter
+            or Keys.Up or Keys.Down or Keys.Left or Keys.Right;
 
     private void OpenRomDialog()
     {
@@ -275,6 +301,9 @@ internal sealed class MainForm : Form
             _status.Text = $"Em execução: {Path.GetFileName(romPath)} · {core.TargetFPS:0.#} Hz";
             if (!string.IsNullOrWhiteSpace(core.AudioError))
                 _status.Text += " · áudio indisponível";
+
+            // Keep gameplay input focused on the video surface after loading.
+            _frameSurface.Focus();
         }
         catch (Exception ex)
         {
@@ -353,6 +382,9 @@ internal sealed class MainForm : Form
         _loop.SetPaused(!_loop.IsPaused);
         _pauseButton!.Text = _loop.IsPaused ? "▶  CONTINUAR" : "Ⅱ  PAUSAR";
         _status.Text = _loop.IsPaused ? "Jogo pausado." : "Jogo em execução.";
+
+        // A mouse click on the pause button must not leave keyboard focus there.
+        _frameSurface.Focus();
     }
 
     private void OpenSettings()
