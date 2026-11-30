@@ -44,6 +44,11 @@ final class EmulatorManager: ObservableObject {
         timer.resume()
     }
 
+    func setAnalog(x: Int16, y: Int16) {
+        guard isRunning, !isPaused else { return }
+        bridge.setAnalogX(x, y: y)
+    }
+
     func setButton(_ button: N64Button, pressed: Bool) {
         guard isRunning, !isPaused else { return }
         bridge.setButton(button, pressed: pressed)
