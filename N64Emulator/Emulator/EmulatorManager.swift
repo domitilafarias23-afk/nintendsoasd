@@ -25,22 +25,32 @@ final class EmulatorManager: ObservableObject {
         cameraLabel: "C"
     )
     @Published private(set) var saveSlots: [SaveStateSlot] = []
+    @Published private(set) var performance = EmulatorPerformance()
+    @Published private(set) var analogInputX: Int16 = 0
+    @Published private(set) var analogInputY: Int16 = 0
     @Published var errorMessage: String?
     @Published var saveStateNotice: String?
 
     private let bridge = MupenBridge()
     private let frameQueue = DispatchQueue(label: "N64Emulator.frame-loop", qos: .userInteractive)
     private var frameTimer: DispatchSourceTimer?
+    private var performanceTimer: Timer?
     private var currentROMURL: URL?
     private var gameStateDirectory: URL?
+    private var framesSinceLastSample = 0
+    private var lastPerformanceSampleTime = ProcessInfo.processInfo.systemUptime
+    private var lastProcessCPUTime = ProcessPerformanceMetrics.processCPUTimeSeconds()
+    private var peakMemoryMB = 0.0
 
     init() {
         bridge.videoFrameHandler = { [weak self] frame in
-            self?.currentFrame = frame
+            guard let self else { return }
+            self.framesSinceLastSample += 1
+            self.currentFrame = frame
         }
     }
 
-    func load(_ romURL: URL) {
+    func load(_ romURL: URL, performancePreset: Int = 0) {
         errorMessage = nil
         saveStateNotice = nil
         currentFrame = nil
@@ -48,6 +58,7 @@ final class EmulatorManager: ObservableObject {
         controlProfile = N64ControlProfile.detect(for: romURL)
         gameTitle = controlProfile.gameTitle
         gameStateDirectory = makeStateDirectory(for: romURL)
+        bridge.setPerformancePreset(NSInteger(performancePreset))
 
         do {
             if let directory = gameStateDirectory {
@@ -57,7 +68,10 @@ final class EmulatorManager: ObservableObject {
             isRunning = bridge.isRunning
             isPaused = false
             refreshSaveSlots()
-            if isRunning { startFrameLoop() }
+            if isRunning {
+                startFrameLoop()
+                startPerformanceSampler()
+            }
         } catch {
             isRunning = false
             isPaused = false
@@ -86,14 +100,58 @@ final class EmulatorManager: ObservableObject {
     private func startFrameLoop() {
         frameTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: frameQueue)
-        timer.schedule(deadline: .now(), repeating: .nanoseconds(16_666_667), leeway: .milliseconds(2))
+        timer.schedule(
+            deadline: .now(),
+            repeating: .nanoseconds(16_666_667),
+            leeway: .microseconds(250)
+        )
         let core = bridge
         timer.setEventHandler { [weak core] in core?.runFrame() }
         frameTimer = timer
         timer.resume()
     }
 
+    private func startPerformanceSampler() {
+        performanceTimer?.invalidate()
+        framesSinceLastSample = 0
+        lastPerformanceSampleTime = ProcessInfo.processInfo.systemUptime
+        lastProcessCPUTime = ProcessPerformanceMetrics.processCPUTimeSeconds()
+        peakMemoryMB = ProcessPerformanceMetrics.residentMemoryMB()
+
+        performanceTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.samplePerformance()
+        }
+        samplePerformance()
+    }
+
+    private func samplePerformance() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = max(0.25, now - lastPerformanceSampleTime)
+        let fps = Double(framesSinceLastSample) / elapsed
+        framesSinceLastSample = 0
+        lastPerformanceSampleTime = now
+
+        let cpuTime = ProcessPerformanceMetrics.processCPUTimeSeconds()
+        let cpuPercent = max(0, (cpuTime - lastProcessCPUTime) / elapsed * 100.0)
+        lastProcessCPUTime = cpuTime
+
+        let resident = ProcessPerformanceMetrics.residentMemoryMB()
+        peakMemoryMB = max(peakMemoryMB, resident)
+
+        performance = EmulatorPerformance(
+            fps: fps,
+            cpuPercent: cpuPercent,
+            frameTimeMilliseconds: bridge.lastFrameTimeMilliseconds(),
+            residentMemoryMB: resident,
+            peakMemoryMB: peakMemoryMB,
+            deviceMemoryMB: Double(ProcessInfo.processInfo.physicalMemory) / 1_048_576.0,
+            thermalState: ProcessPerformanceMetrics.thermalDescription()
+        )
+    }
+
     func setAnalog(x: Int16, y: Int16) {
+        analogInputX = x
+        analogInputY = y
         guard isRunning, !isPaused else { return }
         bridge.setAnalogX(x, y: y)
     }
@@ -187,11 +245,15 @@ final class EmulatorManager: ObservableObject {
     }
 
     func stop() {
+        performanceTimer?.invalidate()
+        performanceTimer = nil
         frameTimer?.cancel()
         frameTimer = nil
         frameQueue.sync { bridge.stop() }
         isRunning = false
         isPaused = false
+        analogInputX = 0
+        analogInputY = 0
         currentFrame = nil
     }
 }

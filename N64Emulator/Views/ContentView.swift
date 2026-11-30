@@ -5,8 +5,18 @@ struct ContentView: View {
     @StateObject private var emulator = EmulatorManager()
     @State private var showingImporter = false
     @State private var showingSaveStates = false
+    @State private var showingSettings = false
     @State private var pausedByMenu = false
     @State private var importedROMName: String?
+
+    @AppStorage("n64.performanceHUD.enabled") private var showPerformanceHUD = true
+    @AppStorage("n64.performanceHUD.fps") private var showFPS = true
+    @AppStorage("n64.performanceHUD.ram") private var showRAM = true
+    @AppStorage("n64.performanceHUD.cpu") private var showCPU = true
+    @AppStorage("n64.performanceHUD.frameTime") private var showFrameTime = true
+    @AppStorage("n64.performanceHUD.thermal") private var showThermal = true
+    @AppStorage("n64.performanceHUD.analog") private var showAnalog = false
+    @AppStorage("n64.performancePreset") private var performancePreset = 0
 
     var body: some View {
         ZStack {
@@ -22,37 +32,68 @@ struct ContentView: View {
                         onStartMenu: presentSaveMenu
                     )
 
+                    if showPerformanceHUD && !showSaveAndSettings {
+                        VStack {
+                            Spacer()
+                            HStack {
+                                PerformanceHUD(
+                                    metrics: emulator.performance,
+                                    analogX: emulator.analogInputX,
+                                    analogY: emulator.analogInputY,
+                                    showFPS: showFPS,
+                                    showRAM: showRAM,
+                                    showCPU: showCPU,
+                                    showFrameTime: showFrameTime,
+                                    showThermal: showThermal,
+                                    showAnalog: showAnalog
+                                )
+                                .padding(.leading, 13)
+                                .padding(.bottom, 12)
+                                Spacer()
+                            }
+                        }
+                        .allowsHitTesting(false)
+                        .zIndex(1)
+                    }
+
                     VStack {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             Button {
                                 emulator.stop()
                                 showingSaveStates = false
+                                showingSettings = false
                             } label: {
                                 toolbarButton("SAIR", icon: "xmark")
                             }
 
-                            Spacer()
+                            Spacer(minLength: 4)
 
                             VStack(spacing: 2) {
                                 Text(emulator.gameTitle)
-                                    .font(.system(size: 11, weight: .heavy, design: .rounded))
-                                    .tracking(1.1)
+                                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                    .tracking(1.0)
                                     .lineLimit(1)
                                 Text(emulator.isPaused ? "PAUSADO" : "EM EXECUÇÃO")
                                     .font(.system(size: 8, weight: .bold, design: .rounded))
                                     .foregroundStyle(emulator.isPaused ? .yellow : .green)
                             }
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
 
-                            Spacer()
+                            Spacer(minLength: 4)
 
                             Button {
                                 presentSaveMenu()
                             } label: {
                                 toolbarButton("SAVES", icon: "square.stack.3d.up.fill")
+                            }
+
+                            Button {
+                                presentSettings()
+                            } label: {
+                                toolbarButton("CONFIG", icon: "gearshape.fill")
                             }
 
                             Button {
@@ -62,8 +103,8 @@ struct ContentView: View {
                                               icon: emulator.isPaused ? "play.fill" : "pause.fill")
                             }
                         }
-                        .padding(.horizontal, 15)
-                        .padding(.top, 12)
+                        .padding(.horizontal, 13)
+                        .padding(.top, 10)
 
                         Spacer()
                     }
@@ -75,6 +116,23 @@ struct ContentView: View {
                         }
                         .transition(.opacity.combined(with: .scale(scale: 0.97)))
                         .zIndex(5)
+                    }
+
+                    if showingSettings {
+                        EmulatorSettingsPanel(
+                            showPerformanceHUD: $showPerformanceHUD,
+                            showFPS: $showFPS,
+                            showRAM: $showRAM,
+                            showCPU: $showCPU,
+                            showFrameTime: $showFrameTime,
+                            showThermal: $showThermal,
+                            showAnalog: $showAnalog,
+                            performancePreset: $performancePreset
+                        ) {
+                            showingSettings = false
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                        .zIndex(6)
                     }
                 }
             } else {
@@ -125,7 +183,7 @@ struct ContentView: View {
                 guard let source = try result.get().first else { return }
                 let rom = try ROMImporter.importFile(from: source)
                 importedROMName = rom.lastPathComponent
-                emulator.load(rom)
+                emulator.load(rom, performancePreset: performancePreset)
             } catch {
                 emulator.errorMessage = error.localizedDescription
             }
@@ -139,9 +197,15 @@ struct ContentView: View {
             Text(emulator.errorMessage ?? "")
         }
         .animation(.easeInOut(duration: 0.18), value: showingSaveStates)
+        .animation(.easeInOut(duration: 0.18), value: showingSettings)
+    }
+
+    private var showSaveAndSettings: Bool {
+        showingSaveStates || showingSettings
     }
 
     private func presentSaveMenu() {
+        if showingSettings { showingSettings = false }
         if !emulator.isPaused {
             pausedByMenu = true
             emulator.togglePause()
@@ -150,6 +214,11 @@ struct ContentView: View {
         }
         emulator.refreshSaveSlots()
         showingSaveStates = true
+    }
+
+    private func presentSettings() {
+        if showingSaveStates { dismissSaveMenu() }
+        showingSettings = true
     }
 
     private func dismissSaveMenu() {
@@ -167,8 +236,8 @@ struct ContentView: View {
         }
         .font(.system(size: 9, weight: .heavy, design: .rounded))
         .foregroundStyle(.white)
-        .padding(.horizontal, 11)
-        .frame(height: 32)
+        .padding(.horizontal, 10)
+        .frame(height: 31)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.36), lineWidth: 1))
     }

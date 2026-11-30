@@ -18,6 +18,8 @@ typedef NS_ENUM(NSInteger, N64Button) {
 - (void)runFrame;
 - (void)setButton:(N64Button)button pressed:(BOOL)pressed;
 - (void)setAnalogX:(int16_t)x y:(int16_t)y;
+- (void)setPerformancePreset:(NSInteger)preset;
+- (double)lastFrameTimeMilliseconds;
 - (BOOL)saveStateToPath:(NSString *)path error:(NSError **)error;
 - (BOOL)loadStateFromPath:(NSString *)path error:(NSError **)error;
 - (void)setPaused:(BOOL)paused;

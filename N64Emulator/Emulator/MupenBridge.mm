@@ -3,6 +3,7 @@
 #include "libretro.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <limits.h>
 #include <stdarg.h>
@@ -10,6 +11,7 @@
 static __unsafe_unretained MupenBridge *gActiveBridge;
 static char gSystemDirectory[PATH_MAX];
 static char gSaveDirectory[PATH_MAX];
+static std::atomic<int> gPerformancePreset{0};
 
 @interface MupenBridge ()
 - (void)publishVideo:(const void *)data width:(unsigned)width height:(unsigned)height pitch:(size_t)pitch;
@@ -62,15 +64,36 @@ static bool n64_environment(unsigned command, void *data)
         {
             auto *variable = static_cast<retro_variable *>(data);
             if (!variable || !variable->key) return false;
-            // Use the CPU software renderer on iOS. The core's GLideN64 and
-            // Vulkan paths require graphics-context interfaces not supplied here.
-            if (strstr(variable->key, "-rdp-plugin")) variable->value = "angrylion";
+
+            // Input defaults must be explicitly returned. In particular,
+            // Mupen multiplies every Control Stick value by astick_sensitivity.
+            // Leaving this option unanswered leaves the global at zero and
+            // silently turns the analog stick into a permanently neutral axis.
+            if (strstr(variable->key, "-astick-deadzone")) variable->value = "5";
+            else if (strstr(variable->key, "-astick-sensitivity")) variable->value = "100";
+            // Independent A/B/C/Z/R/L mapping matches the on-screen N64 pad.
+            else if (strstr(variable->key, "-alt-map")) variable->value = "True";
+            else if (strstr(variable->key, "-r-cbutton")) variable->value = "C1";
+            else if (strstr(variable->key, "-l-cbutton")) variable->value = "C2";
+            else if (strstr(variable->key, "-d-cbutton")) variable->value = "C3";
+            else if (strstr(variable->key, "-u-cbutton")) variable->value = "C4";
+
+            // This iOS build uses the software RDP path. The iOS Makefile
+            // disables Dynarec; cached_interpreter is the supported CPU mode.
+            else if (strstr(variable->key, "-rdp-plugin")) variable->value = "angrylion";
             else if (strstr(variable->key, "-rsp-plugin")) variable->value = "hle";
             else if (strstr(variable->key, "-cpucore")) variable->value = "cached_interpreter";
+
+            // Keep the software renderer on its fastest supported settings.
+            else if (strstr(variable->key, "-angrylion-multithread")) variable->value = "all threads";
+            else if (strstr(variable->key, "-angrylion-sync")) variable->value = "Low";
+            else if (strstr(variable->key, "-angrylion-vioverlay"))
+                variable->value = gPerformancePreset.load() == 0 ? "Unfiltered" : "Filtered";
+            else if (strstr(variable->key, "-angrylion-overscan")) variable->value = "disabled";
+
+            // Default controller pak and expansion choices.
             else if (strstr(variable->key, "-pak1")) variable->value = "memory";
             else if (strstr(variable->key, "-pak2") || strstr(variable->key, "-pak3") || strstr(variable->key, "-pak4")) variable->value = "none";
-            else if (strstr(variable->key, "-angrylion-multithread")) variable->value = "all";
-            else if (strstr(variable->key, "-angrylion-sync")) variable->value = "low";
             else return false;
             return true;
         }
@@ -92,22 +115,28 @@ static bool n64_environment(unsigned command, void *data)
 
 static void n64_video_refresh(const void *data, unsigned width, unsigned height, size_t pitch)
 {
-    MupenBridge *bridge = gActiveBridge;
-    if (bridge && data && data != RETRO_HW_FRAME_BUFFER_VALID && width && height)
-        [bridge publishVideo:data width:width height:height pitch:pitch];
+    @autoreleasepool {
+        MupenBridge *bridge = gActiveBridge;
+        if (bridge && data && data != RETRO_HW_FRAME_BUFFER_VALID && width && height)
+            [bridge publishVideo:data width:width height:height pitch:pitch];
+    }
 }
 
 static void n64_audio_sample(int16_t left, int16_t right)
 {
-    int16_t samples[2] = { left, right };
-    MupenBridge *bridge = gActiveBridge;
-    if (bridge) [bridge consumeAudio:samples frames:1];
+    @autoreleasepool {
+        int16_t samples[2] = { left, right };
+        MupenBridge *bridge = gActiveBridge;
+        if (bridge) [bridge consumeAudio:samples frames:1];
+    }
 }
 
 static size_t n64_audio_sample_batch(const int16_t *data, size_t frames)
 {
-    MupenBridge *bridge = gActiveBridge;
-    if (bridge && data && frames) [bridge consumeAudio:data frames:frames];
+    @autoreleasepool {
+        MupenBridge *bridge = gActiveBridge;
+        if (bridge && data && frames) [bridge consumeAudio:data frames:frames];
+    }
     return frames;
 }
 
@@ -123,9 +152,11 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
 @implementation MupenBridge {
     std::atomic_bool _running;
     std::atomic_bool _paused;
+    std::atomic_bool _videoPublishPending;
     std::atomic<unsigned short> _buttons;
     std::atomic<int16_t> _analogX;
     std::atomic<int16_t> _analogY;
+    std::atomic<uint64_t> _lastFrameDurationNanoseconds;
     BOOL _initialized;
     AVAudioEngine *_audioEngine;
     AVAudioPlayerNode *_audioPlayer;
@@ -137,9 +168,11 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
     if (self) {
         _running.store(false);
         _paused.store(false);
+        _videoPublishPending.store(false);
         _buttons.store(0);
         _analogX.store(0);
         _analogY.store(0);
+        _lastFrameDurationNanoseconds.store(0);
         // Keep references so the static linker includes the actual Libretro core.
         auto volatile apiVersion = &retro_api_version;
         auto volatile initCore = &retro_init;
@@ -169,6 +202,14 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
 
 - (BOOL)isRunning { return _running.load(); }
 - (BOOL)isPaused { return _paused.load(); }
+
+- (void)setPerformancePreset:(NSInteger)preset {
+    gPerformancePreset.store(preset == 1 ? 1 : 0);
+}
+
+- (double)lastFrameTimeMilliseconds {
+    return (double)_lastFrameDurationNanoseconds.load() / 1000000.0;
+}
 
 - (BOOL)prepareDirectories:(NSError **)error {
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -219,8 +260,8 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
     retro_init();
     _initialized = YES;
 
-    // Tell the core that a standard RetroPad is connected on port zero.
-    // The frontend still supplies both analog axes and digital button states.
+    // Mupen64Plus-Next accepts a standard RetroPad on port zero. The core
+    // separately polls RETRO_DEVICE_ANALOG for its Control Stick axes.
     retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
 
     retro_game_info game = {};
@@ -247,7 +288,14 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
 }
 
 - (void)runFrame {
-    if (_running.load() && !_paused.load()) retro_run();
+    if (!_running.load() || _paused.load()) return;
+
+    const auto start = std::chrono::steady_clock::now();
+    retro_run();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    _lastFrameDurationNanoseconds.store(
+        (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()
+    );
 }
 
 - (void)setButton:(N64Button)button pressed:(BOOL)pressed {
@@ -266,8 +314,7 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
     const unsigned short state = _buttons.load();
     auto down = [state](N64Button button) { return (state & (1u << button)) != 0; };
 
-    // Libretro uses index 0 for the left stick and index 1 for the right stick.
-    // Do not reject index 1 before checking the requested analog stick.
+    // Mupen polls the left analog stick separately from the digital RetroPad.
     if (device == RETRO_DEVICE_ANALOG) {
         if (identifier > RETRO_DEVICE_ID_ANALOG_Y) return 0;
 
@@ -275,6 +322,7 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
             return identifier == RETRO_DEVICE_ID_ANALOG_X ? _analogX.load() : _analogY.load();
         }
 
+        // C-button panel also provides right-stick axis values.
         if (index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) {
             if (identifier == RETRO_DEVICE_ID_ANALOG_X) {
                 if (down(N64ButtonCLeft)) return -32767;
@@ -289,8 +337,7 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
 
     if (device != RETRO_DEVICE_JOYPAD || index != 0) return 0;
 
-    // Also expose the stick as digital directions. Some games poll only the
-    // RetroPad D-pad; this fallback keeps movement working in those titles.
+    // The stick is also exposed as digital D-pad input for games that poll it.
     const int16_t axisX = _analogX.load();
     const int16_t axisY = _analogY.load();
     const int16_t deadzone = 8500;
@@ -307,6 +354,7 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
             pressed = down(N64ButtonRight) || axisX > deadzone; break;
         case RETRO_DEVICE_ID_JOYPAD_B: pressed = down(N64ButtonA); break;
         case RETRO_DEVICE_ID_JOYPAD_Y: pressed = down(N64ButtonB); break;
+        // Mupen's alternate mapping: X/A/L/R are C-Up/Down/Left/Right.
         case RETRO_DEVICE_ID_JOYPAD_X: pressed = down(N64ButtonCUp); break;
         case RETRO_DEVICE_ID_JOYPAD_A: pressed = down(N64ButtonCDown); break;
         case RETRO_DEVICE_ID_JOYPAD_L: pressed = down(N64ButtonCLeft); break;
@@ -381,18 +429,33 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
 }
 
 - (void)publishVideo:(const void *)data width:(unsigned)width height:(unsigned)height pitch:(size_t)pitch {
-    if (!self.videoFrameHandler || pitch < width * 4 || height > 2048 || width > 2048) return;
+    // Keep at most one UI frame pending. This avoids queuing stale UIImage
+    // copies when the renderer produces frames faster than SwiftUI can present.
+    if (_videoPublishPending.exchange(true)) return;
+
+    if (!self.videoFrameHandler || pitch < width * 4 || height > 2048 || width > 2048) {
+        _videoPublishPending.store(false);
+        return;
+    }
+
     NSData *pixels = [NSData dataWithBytes:data length:pitch * height];
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGImageRef cgImage = CGImageCreate(width, height, 8, 32, pitch, colorSpace,
         kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst, provider, NULL, NO, kCGRenderingIntentDefault);
+
     if (cgImage) {
         UIImage *frame = [UIImage imageWithCGImage:cgImage scale:1 orientation:UIImageOrientationUp];
         void (^handler)(UIImage *) = self.videoFrameHandler;
-        dispatch_async(dispatch_get_main_queue(), ^{ if (handler) handler(frame); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (handler) handler(frame);
+            self->_videoPublishPending.store(false);
+        });
         CGImageRelease(cgImage);
+    } else {
+        _videoPublishPending.store(false);
     }
+
     CGColorSpaceRelease(colorSpace);
     CGDataProviderRelease(provider);
 }
@@ -429,6 +492,8 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
     _buttons.store(0);
     _analogX.store(0);
     _analogY.store(0);
+    _lastFrameDurationNanoseconds.store(0);
+    _videoPublishPending.store(false);
     [_audioPlayer stop];
     [_audioEngine stop];
     _audioPlayer = nil;
