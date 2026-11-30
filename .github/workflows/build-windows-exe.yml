@@ -31,24 +31,36 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Download official Mupen64Plus-Next Windows x64 core
-        shell: pwsh
+      - name: Set up MSYS2 MinGW x64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            make
+            git
+            nasm
+            mingw-w64-x86_64-toolchain
+
+      - name: Build Mupen64Plus-Next without Parallel RSP/RDP
+        shell: msys2 {0}
         run: |
-          $ErrorActionPreference = "Stop"
-          $url = "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mupen64plus_next_libretro.dll.zip"
-          $zip = Join-Path $env:RUNNER_TEMP "mupen64plus_next_libretro.dll.zip"
-          $extract = Join-Path $env:RUNNER_TEMP "mupen64plus-core"
-          Invoke-WebRequest -Uri $url -OutFile $zip
-          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
-          $core = Get-ChildItem -Path $extract -Filter "mupen64plus_next_libretro.dll" -Recurse | Select-Object -First 1
-          if ($null -eq $core) {
-            Get-ChildItem -Path $extract -Recurse | Select-Object FullName
-            throw "The official Windows x64 Mupen64Plus-Next DLL was not found in the buildbot archive."
-          }
-          $assets = "Windows/N64Emulator.Windows/Assets"
-          New-Item -ItemType Directory -Path $assets -Force | Out-Null
-          Copy-Item -LiteralPath $core.FullName -Destination (Join-Path $assets "mupen64plus_next_libretro.dll") -Force
-          Get-Item (Join-Path $assets "mupen64plus_next_libretro.dll") | Format-List Name,Length
+          set -euo pipefail
+          git clone --depth 1 --branch develop https://github.com/libretro/mupen64plus-libretro-nx.git core
+          cd core
+
+          # The upstream tree currently contains an orphan gitlink here.
+          # It is not a real submodule and is not needed when Parallel RSP is disabled.
+          rm -rf mupen64plus-rsp-paraLLEl/lightning/gnulib
+
+          # Build CXD4 (LLE) and Angrylion, but do not compile Parallel RSP/RDP.
+          # Command-line Make variables override the Windows defaults in Makefile.
+          make -j2 platform=win WITH_DYNAREC=x86_64 LLE=1 HAVE_PARALLEL_RSP=0 HAVE_PARALLEL_RDP=0
+
+          test -s mupen64plus_next_libretro.dll
+          mkdir -p "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets"
+          cp mupen64plus_next_libretro.dll "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets/mupen64plus_next_libretro.dll"
+          ls -lh "$GITHUB_WORKSPACE/Windows/N64Emulator.Windows/Assets/mupen64plus_next_libretro.dll"
 
       - name: Build native variadic log callback bridge
         shell: cmd
