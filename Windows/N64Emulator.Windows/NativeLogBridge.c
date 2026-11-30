@@ -3,14 +3,20 @@
 #include <stdio.h>
 
 typedef void (__cdecl *retro_log_printf_t)(int level, const char *format, ...);
+typedef void (__cdecl *retro_void_callback_t)(void);
 
-// The libretro API requires a C varargs function pointer. This native trampoline
-// consumes the variable arguments safely and sends the formatted line to the
-// Windows debugger without crossing the variadic ABI boundary into managed code.
+static EXCEPTION_POINTERS *g_last_exception = NULL;
+
+static int __cdecl capture_exception(EXCEPTION_POINTERS *info)
+{
+    g_last_exception = info;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// Libretro requires a native C varargs callback. Never cross this ABI into C#.
 static void __cdecl retro_log_bridge_callback(int level, const char *format, ...)
 {
     (void)level;
-
     if (format == NULL)
         return;
 
@@ -31,4 +37,44 @@ static void __cdecl retro_log_bridge_callback(int level, const char *format, ...
 __declspec(dllexport) void *__cdecl retro_log_bridge_get_callback(void)
 {
     return (void *)(retro_log_printf_t)retro_log_bridge_callback;
+}
+
+// Catch a native structured exception at the retro_run boundary. This keeps a
+// core fault from terminating the WinForms frontend and captures the failing
+// address plus a best-effort native stack for the diagnostic report.
+__declspec(dllexport) unsigned long __cdecl retro_log_bridge_invoke_void(
+    void *function,
+    void **exception_address,
+    void **stack_frames,
+    unsigned long stack_capacity,
+    unsigned long *stack_count)
+{
+    g_last_exception = NULL;
+    if (exception_address) *exception_address = NULL;
+    if (stack_count) *stack_count = 0;
+    if (function == NULL)
+        return ERROR_INVALID_PARAMETER;
+
+    __try
+    {
+        ((retro_void_callback_t)function)();
+        return 0;
+    }
+    __except(capture_exception(GetExceptionInformation()))
+    {
+        if (g_last_exception && g_last_exception->ExceptionRecord && exception_address)
+            *exception_address = g_last_exception->ExceptionRecord->ExceptionAddress;
+
+        if (stack_frames && stack_capacity > 0 && stack_count)
+        {
+            USHORT count = CaptureStackBackTrace(
+                0,
+                (ULONG)min(stack_capacity, 32),
+                stack_frames,
+                NULL);
+            *stack_count = count;
+        }
+
+        return GetExceptionCode();
+    }
 }
