@@ -1,0 +1,14 @@
+N64 Emulator Windows desktop frontend
+
+Emulation core:
+Mupen64Plus-Next (Libretro)
+Source: https://github.com/libretro/mupen64plus-libretro-nx
+License: GPL-2.0-or-later
+The Windows build downloads the official x86_64 core binary from the Libretro buildbot at build time. The core is embedded unchanged into the app package.
+
+Audio output:
+NAudio
+Source: https://github.com/naudio/NAudio
+License details are provided by the NAudio project.
+
+The Windows frontend source in this repository is provided alongside the build workflow.

@@ -1,0 +1,5 @@
+**/bin/
+**/obj/
+N64Emulator.Windows/Assets/mupen64plus_next_libretro.dll
+publish/
+*.user
