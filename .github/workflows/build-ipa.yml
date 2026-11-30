@@ -1,8 +1,11 @@
-
 name: Build N64 Emulator iOS IPA
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   build:
@@ -11,6 +14,37 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download latest successful iOS N64 core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          CORE_RUN_ID=$(gh run list \
+            --workflow build-n64-core-ios.yml \
+            --branch work/n64-ios-core-integration \
+            --status success \
+            --limit 1 \
+            --json databaseId \
+            --jq '.[0].databaseId')
+
+          if [ -z "$CORE_RUN_ID" ] || [ "$CORE_RUN_ID" = "null" ]; then
+            echo "No successful iOS N64 core build was found."
+            exit 1
+          fi
+
+          mkdir -p Vendor/Mupen64Plus
+          gh run download "$CORE_RUN_ID" \
+            --name mupen64plus-next-ios-arm64-core \
+            --dir Vendor/Mupen64Plus
+
+          test -s Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a
+          test -s Vendor/Mupen64Plus/libretro.h
+
+          echo "Core artifact downloaded from workflow run: $CORE_RUN_ID"
+          file Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a
+          xcrun lipo -info Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a
 
       - name: Check project structure
         run: |
