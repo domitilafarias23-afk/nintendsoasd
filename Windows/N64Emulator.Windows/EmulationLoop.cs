@@ -15,6 +15,7 @@ internal sealed class EmulationLoop : IDisposable
 
     public bool IsPaused => _paused;
     public double FrameTimeMilliseconds => BitConverter.Int64BitsToDouble(Interlocked.Read(ref _frameTimeBits));
+    public event Action<Exception>? Faulted;
 
     public EmulationLoop(RetroCore core) => _core = core;
 
@@ -26,7 +27,8 @@ internal sealed class EmulationLoop : IDisposable
         {
             IsBackground = true,
             Name = "N64 emulation thread",
-            Priority = ThreadPriority.AboveNormal
+            // Do not starve Windows or other applications on older PCs.
+            Priority = ThreadPriority.Normal
         };
         _thread.Start();
     }
@@ -54,58 +56,64 @@ internal sealed class EmulationLoop : IDisposable
 
     private void Loop()
     {
-        long frameTicks = Math.Max(1, (long)(Stopwatch.Frequency / Math.Clamp(_core.TargetFPS, 30, 120)));
-        long deadline = Stopwatch.GetTimestamp();
-
-        while (_running)
+        try
         {
-            while (_commands.TryDequeue(out Action? command))
-                command();
+            long frameTicks = Math.Max(1, (long)(Stopwatch.Frequency / Math.Clamp(_core.TargetFPS, 30, 60)));
+            long deadline = Stopwatch.GetTimestamp();
 
-            if (!_running) break;
-
-            if (_paused)
+            while (_running)
             {
-                _wake.WaitOne(60);
-                deadline = Stopwatch.GetTimestamp();
-                continue;
-            }
+                while (_commands.TryDequeue(out Action? command))
+                    command();
 
-            long frameStart = Stopwatch.GetTimestamp();
-            _core.RunFrame();
-            long frameEnd = Stopwatch.GetTimestamp();
-            double frameMs = (frameEnd - frameStart) * 1000.0 / Stopwatch.Frequency;
-            Interlocked.Exchange(ref _frameTimeBits, BitConverter.DoubleToInt64Bits(frameMs));
+                if (!_running) break;
 
-            deadline += frameTicks;
-            long remaining = deadline - Stopwatch.GetTimestamp();
+                if (_paused)
+                {
+                    _wake.WaitOne(100);
+                    deadline = Stopwatch.GetTimestamp();
+                    continue;
+                }
 
-            if (remaining > 0)
-            {
-                int sleepMs = (int)(remaining * 1000.0 / Stopwatch.Frequency);
-                if (sleepMs > 1)
-                    _wake.WaitOne(sleepMs - 1);
+                long frameStart = Stopwatch.GetTimestamp();
+                _core.RunFrame();
+                long frameEnd = Stopwatch.GetTimestamp();
+                double frameMs = (frameEnd - frameStart) * 1000.0 / Stopwatch.Frequency;
+                Interlocked.Exchange(ref _frameTimeBits, BitConverter.DoubleToInt64Bits(frameMs));
 
-                while (_running && deadline > Stopwatch.GetTimestamp())
-                    Thread.SpinWait(64);
-            }
-            else if (remaining < -frameTicks * 3)
-            {
-                deadline = Stopwatch.GetTimestamp();
+                deadline += frameTicks;
+                long remaining = deadline - Stopwatch.GetTimestamp();
+                if (remaining > 0)
+                {
+                    // Yield the CPU instead of busy-spinning; this matters on low-end PCs.
+                    int waitMs = Math.Clamp((int)(remaining * 1000.0 / Stopwatch.Frequency), 1, 10);
+                    _wake.WaitOne(waitMs);
+                }
+                else if (remaining < -frameTicks * 3)
+                {
+                    deadline = Stopwatch.GetTimestamp();
+                }
             }
         }
-
-        while (_commands.TryDequeue(out Action? pending))
-            pending();
+        catch (Exception ex)
+        {
+            _running = false;
+            try { Faulted?.Invoke(ex); } catch { }
+        }
     }
 
     public void Stop()
     {
-        if (!_running) return;
         _running = false;
         _wake.Set();
-        if (_thread is not null && _thread != Thread.CurrentThread)
-            _thread.Join(TimeSpan.FromSeconds(5));
+
+        Thread? thread = _thread;
+        if (thread is not null && thread != Thread.CurrentThread)
+        {
+            // Never unload the native core while retro_run may still be executing.
+            // A timed join here could dispose the DLL underneath the emulation thread.
+            thread.Join();
+        }
         _thread = null;
     }
 
