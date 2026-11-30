@@ -1,27 +1,47 @@
 import Foundation
 import Combine
+import UIKit
 
 @MainActor
 final class EmulatorManager: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var isPaused = false
+    @Published private(set) var currentFrame: UIImage?
     @Published var errorMessage: String?
 
     private let bridge = MupenBridge()
+    private let frameQueue = DispatchQueue(label: "N64Emulator.frame-loop", qos: .userInteractive)
+    private var frameTimer: DispatchSourceTimer?
+
+    init() {
+        bridge.videoFrameHandler = { [weak self] frame in
+            self?.currentFrame = frame
+        }
+    }
 
     func load(_ romURL: URL) {
         errorMessage = nil
-
+        currentFrame = nil
         do {
-            // Objective-C imports NSError ** as Swift throwing API.
             try bridge.loadROM(atPath: romURL.path)
-            isRunning = true
+            isRunning = bridge.isRunning
             isPaused = false
+            if isRunning { startFrameLoop() }
         } catch {
             isRunning = false
             isPaused = false
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func startFrameLoop() {
+        frameTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: frameQueue)
+        timer.schedule(deadline: .now(), repeating: .nanoseconds(16_666_667), leeway: .milliseconds(2))
+        let core = bridge
+        timer.setEventHandler { [weak core] in core?.runFrame() }
+        frameTimer = timer
+        timer.resume()
     }
 
     func setButton(_ button: N64Button, pressed: Bool) {
@@ -36,8 +56,11 @@ final class EmulatorManager: ObservableObject {
     }
 
     func stop() {
+        frameTimer?.cancel()
+        frameTimer = nil
         bridge.stop()
         isRunning = false
         isPaused = false
+        currentFrame = nil
     }
 }
