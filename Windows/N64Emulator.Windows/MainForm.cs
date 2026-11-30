@@ -234,7 +234,6 @@ internal sealed class MainForm : Form
                 _frameSurface.SubmitFrame(pixels, width, height, pitch);
             };
 
-            core.LoadRom(romPath, romBytes);
             var loop = new EmulationLoop(core);
             _loop = loop;
             loop.Faulted += ex =>
@@ -256,7 +255,9 @@ internal sealed class MainForm : Form
                 }
                 catch { }
             };
-            loop.Start();
+            // Libretro lifecycle calls and retro_run must stay on one thread.
+            // The worker initializes/loads the core before it starts its frame loop.
+            loop.Start(() => core.LoadRom(romPath, romBytes));
 
             _currentRomPath = romPath;
             _saveDirectory = BuildSaveDirectory(romPath);
@@ -495,15 +496,24 @@ internal sealed class MainForm : Form
 
     private void StopCurrentGame()
     {
+        EmulationLoop? loop = _loop;
+        RetroCore? core = _core;
         try
         {
-            _loop?.Stop();
-            _loop?.Dispose();
-            _loop = null;
-            _core?.Dispose();
-            _core = null;
+            if (loop is not null)
+            {
+                loop.Stop(() => core?.Dispose());
+                loop.Dispose();
+            }
+            else
+            {
+                core?.Dispose();
+            }
         }
         catch { }
+
+        _loop = null;
+        _core = null;
 
         if (_saveButton is not null) _saveButton.Enabled = false;
         if (_pauseButton is not null)
