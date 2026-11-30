@@ -1,6 +1,5 @@
 import Foundation
 import Darwin
-import Mach
 
 struct EmulatorPerformance: Equatable {
     var fps: Double = 0
