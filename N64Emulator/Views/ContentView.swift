@@ -11,7 +11,7 @@ struct ContentView: View {
             Color.black.ignoresSafeArea()
             if emulator.isRunning {
                 ZStack {
-                    MetalGameView().ignoresSafeArea()
+                    MetalGameView(frame: emulator.currentFrame).ignoresSafeArea()
                     VirtualController(emulator: emulator)
                     VStack {
                         HStack {
@@ -33,7 +33,7 @@ struct ContentView: View {
                         .foregroundStyle(.cyan)
                     Text("N64 EMULATOR")
                         .font(.largeTitle.bold())
-                    Text("iOS 18 · SwiftUI · Metal")
+                    Text("iOS 18 · Mupen64Plus-Next")
                         .foregroundStyle(.cyan)
                     Button { showingImporter = true } label: {
                         Label("IMPORTAR ROM", systemImage: "folder.badge.plus")
