@@ -32,7 +32,7 @@ internal sealed class MainForm : Form
     private readonly FrameSurface _frameSurface = new();
     private readonly Label _hud = new();
     private readonly ToolStripStatusLabel _status = new("Pronto — abra uma ROM N64.");
-    private readonly System.Windows.Forms.Timer _paintTimer = new() { Interval = 16 };
+    private readonly System.Windows.Forms.Timer _paintTimer = new() { Interval = 33 };
     private readonly System.Windows.Forms.Timer _metricsTimer = new() { Interval = 1000 };
 
     private RetroCore? _core;
@@ -236,6 +236,24 @@ internal sealed class MainForm : Form
             core.LoadRom(romPath, romBytes);
             var loop = new EmulationLoop(core);
             _loop = loop;
+            loop.Faulted += ex =>
+            {
+                if (!IsHandleCreated || IsDisposed) return;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _status.Text = "O núcleo parou. Consulte o arquivo de diagnóstico.";
+                        string logPath = WriteCrashReport(ex);
+                        MessageBox.Show(this,
+                            "O núcleo do jogo parou de executar. Não fechei o programa para você poder conferir o diagnóstico.\\n\\n" +
+                            "Relatório: " + logPath + "\\n\\n" + ex.Message,
+                            "Falha ao executar a ROM", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        _pauseButton!.Enabled = false;
+                    }));
+                }
+                catch { }
+            };
             loop.Start();
 
             _currentRomPath = romPath;
@@ -454,6 +472,22 @@ internal sealed class MainForm : Form
         _status.Text = _loop.IsPaused
             ? "PAUSADO"
             : $"Em execução: {Path.GetFileName(_currentRomPath)}";
+    }
+
+    private static string WriteCrashReport(Exception exception)
+    {
+        string folder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "N64 Emulator", "Logs");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "emulator-error-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+        File.WriteAllText(path,
+            "N64 Emulator diagnostic report\\r\\n" +
+            "Date: " + DateTime.Now.ToString("O") + "\\r\\n" +
+            "OS: " + Environment.OSVersion + "\\r\\n" +
+            "64-bit process: " + Environment.Is64BitProcess + "\\r\\n\\r\\n" +
+            exception);
+        return path;
     }
 
     private void StopCurrentGame()
