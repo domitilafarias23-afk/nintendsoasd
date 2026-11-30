@@ -21,21 +21,35 @@ jobs:
           cd core
           git submodule status
 
-      - name: Build static iOS ARM64 core
+      - name: Build static iOS ARM64 core (GLES3)
         working-directory: core
+        shell: bash
         run: |
           set -euo pipefail
+          export IOSSDK="$(xcrun --sdk iphoneos --show-sdk-path)"
           make -j"$(sysctl -n hw.ncpu)" \
             platform=ios-arm64 \
-            STATIC_LINKING=1
+            STATIC_LINKING=1 \
+            IOSSDK="$IOSSDK"
           test -s mupen64plus_next_libretro_ios.a
           file mupen64plus_next_libretro_ios.a
-          xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Publish core archive
+      - name: Verify libretro video, audio and input entry points
+        run: |
+          set -euo pipefail
+          xcrun nm -gU core/mupen64plus_next_libretro_ios.a > core-symbols.txt
+          grep -q '_retro_run' core-symbols.txt
+          grep -q '_retro_set_video_refresh' core-symbols.txt
+          grep -q '_retro_set_audio_sample_batch' core-symbols.txt
+          grep -q '_retro_set_input_state' core-symbols.txt
+          mkdir -p core-artifact
+          cp core/mupen64plus_next_libretro_ios.a core-artifact/
+          cp core/libretro/libretro.h core-artifact/
+
+      - name: Upload core archive and API header
         uses: actions/upload-artifact@v4
         with:
           name: mupen64plus-next-ios-arm64-core
-          path: core/mupen64plus_next_libretro_ios.a
+          path: core-artifact/
           if-no-files-found: error
           retention-days: 7
