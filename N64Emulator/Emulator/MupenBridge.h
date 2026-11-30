@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -11,7 +12,10 @@ typedef NS_ENUM(NSInteger, N64Button) {
 
 @interface MupenBridge : NSObject
 @property(nonatomic, readonly, getter=isRunning) BOOL running;
+@property(nonatomic, readonly, getter=isPaused) BOOL paused;
+@property(nonatomic, copy, nullable) void (^videoFrameHandler)(UIImage *frame);
 - (BOOL)loadROMAtPath:(NSString *)path error:(NSError **)error;
+- (void)runFrame;
 - (void)setButton:(N64Button)button pressed:(BOOL)pressed;
 - (void)setPaused:(BOOL)paused;
 - (void)stop;
