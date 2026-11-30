@@ -119,6 +119,8 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
     std::atomic_bool _running;
     std::atomic_bool _paused;
     std::atomic<unsigned short> _buttons;
+    std::atomic<int16_t> _analogX;
+    std::atomic<int16_t> _analogY;
     BOOL _initialized;
     AVAudioEngine *_audioEngine;
     AVAudioPlayerNode *_audioPlayer;
@@ -131,6 +133,8 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
         _running.store(false);
         _paused.store(false);
         _buttons.store(0);
+        _analogX.store(0);
+        _analogY.store(0);
         // Keep references so the static linker includes the actual Libretro core.
         auto volatile apiVersion = &retro_api_version;
         auto volatile initCore = &retro_init;
@@ -234,18 +238,29 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
     else _buttons.fetch_and((unsigned short)~mask);
 }
 
+- (void)setAnalogX:(int16_t)x y:(int16_t)y {
+    _analogX.store(x);
+    _analogY.store(y);
+}
+
 - (int16_t)inputForDevice:(unsigned)device index:(unsigned)index identifier:(unsigned)identifier {
     if (index != 0) return 0;
     const unsigned short state = _buttons.load();
     auto down = [state](N64Button button) { return (state & (1u << button)) != 0; };
 
     if (device == RETRO_DEVICE_ANALOG && identifier <= RETRO_DEVICE_ID_ANALOG_Y) {
-        if (identifier == RETRO_DEVICE_ID_ANALOG_X) {
-            if (down(N64ButtonCLeft)) return -32768;
-            if (down(N64ButtonCRight)) return 32767;
-        } else {
-            if (down(N64ButtonCUp)) return -32768;
-            if (down(N64ButtonCDown)) return 32767;
+        // Left stick = movimento livre; right stick = C-buttons/câmera.
+        if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT) {
+            return identifier == RETRO_DEVICE_ID_ANALOG_X ? _analogX.load() : _analogY.load();
+        }
+        if (index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) {
+            if (identifier == RETRO_DEVICE_ID_ANALOG_X) {
+                if (down(N64ButtonCLeft)) return -32767;
+                if (down(N64ButtonCRight)) return 32767;
+            } else {
+                if (down(N64ButtonCUp)) return -32767;
+                if (down(N64ButtonCDown)) return 32767;
+            }
         }
         return 0;
     }
@@ -322,6 +337,8 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
     _initialized = NO;
     _paused.store(false);
     _buttons.store(0);
+    _analogX.store(0);
+    _analogY.store(0);
     [_audioPlayer stop];
     [_audioEngine stop];
     _audioPlayer = nil;
