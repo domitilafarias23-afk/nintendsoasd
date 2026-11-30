@@ -2,6 +2,9 @@ name: Build N64 Emulator iOS IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - work/n64-ios-core-integration
 
 permissions:
   contents: read
