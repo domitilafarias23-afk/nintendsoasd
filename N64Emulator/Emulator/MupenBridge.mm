@@ -5,8 +5,9 @@
 #include <atomic>
 #include <cstring>
 #include <limits.h>
+#include <stdarg.h>
 
-static __weak MupenBridge *gActiveBridge;
+static __unsafe_unretained MupenBridge *gActiveBridge;
 static char gSystemDirectory[PATH_MAX];
 static char gSaveDirectory[PATH_MAX];
 
