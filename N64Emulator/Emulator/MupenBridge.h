@@ -7,7 +7,7 @@ typedef NS_ENUM(NSInteger, N64Button) {
     N64ButtonUp, N64ButtonDown, N64ButtonLeft, N64ButtonRight,
     N64ButtonA, N64ButtonB,
     N64ButtonCUp, N64ButtonCDown, N64ButtonCLeft, N64ButtonCRight,
-    N64ButtonStart, N64ButtonZ
+    N64ButtonStart, N64ButtonZ, N64ButtonL, N64ButtonR
 };
 
 @interface MupenBridge : NSObject
@@ -18,6 +18,8 @@ typedef NS_ENUM(NSInteger, N64Button) {
 - (void)runFrame;
 - (void)setButton:(N64Button)button pressed:(BOOL)pressed;
 - (void)setAnalogX:(int16_t)x y:(int16_t)y;
+- (BOOL)saveStateToPath:(NSString *)path error:(NSError **)error;
+- (BOOL)loadStateFromPath:(NSString *)path error:(NSError **)error;
 - (void)setPaused:(BOOL)paused;
 - (void)stop;
 @end

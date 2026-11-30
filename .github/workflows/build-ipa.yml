@@ -45,7 +45,6 @@ jobs:
           test -s Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a
           test -s Vendor/Mupen64Plus/libretro.h
 
-          # Xcode -lNAME searches for libNAME.a; normalize the artifact name.
           mv Vendor/Mupen64Plus/mupen64plus_next_libretro_ios.a \
             Vendor/Mupen64Plus/libmupen64plus_next_libretro_ios.a
 
@@ -111,18 +110,16 @@ jobs:
 
           test -f "$APP/$EXECUTABLE"
 
-          echo "Checking that Libretro core symbols are inside the app executable..."
+          echo "Checking Libretro symbols..."
           xcrun nm -gU "$APP/$EXECUTABLE" > linked-core-symbols.txt
-          for symbol in _retro_api_version _retro_init _retro_run _retro_load_game _retro_set_video_refresh _retro_set_input_state; do
+          for symbol in _retro_api_version _retro_init _retro_run _retro_load_game _retro_set_video_refresh _retro_set_input_state _retro_serialize_size _retro_serialize _retro_unserialize; do
             if ! grep -q "$symbol" linked-core-symbols.txt; then
               echo "Missing linked Libretro symbol: $symbol"
               exit 1
             fi
           done
           ls -lh "$APP/$EXECUTABLE"
-          echo "Libretro core symbols verified in app executable."
-
-          echo "App bundle verified."
+          echo "Libretro core and save-state symbols verified."
 
       - name: Package IPA
         run: |
@@ -132,17 +129,13 @@ jobs:
 
           rm -rf ipa
           mkdir -p ipa/Payload
-
           cp -R "$APP" ipa/Payload/
 
           cd ipa
-
           zip -qry ../N64Emulator-unsigned.ipa Payload
-
           cd ..
 
           unzip -l N64Emulator-unsigned.ipa
-
           test -s N64Emulator-unsigned.ipa
 
       - name: Upload IPA

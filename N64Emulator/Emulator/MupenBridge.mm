@@ -17,6 +17,11 @@ static char gSaveDirectory[PATH_MAX];
 - (int16_t)inputForDevice:(unsigned)device index:(unsigned)index identifier:(unsigned)identifier;
 @end
 
+static NSError *n64_bridge_error(NSInteger code, NSString *message) {
+    return [NSError errorWithDomain:@"N64Emulator" code:code
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
 static void n64_log(enum retro_log_level level, const char *format, ...)
 {
     if (!format) return;
@@ -142,13 +147,22 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
         auto volatile runCore = &retro_run;
         auto volatile loadGame = &retro_load_game;
         auto volatile unloadGame = &retro_unload_game;
+        auto volatile serializeSize = &retro_serialize_size;
+        auto volatile serialize = &retro_serialize;
+        auto volatile unserialize = &retro_unserialize;
         auto volatile setEnvironment = &retro_set_environment;
         auto volatile setVideo = &retro_set_video_refresh;
         auto volatile setAudio = &retro_set_audio_sample;
         auto volatile setAudioBatch = &retro_set_audio_sample_batch;
         auto volatile setInputPoll = &retro_set_input_poll;
         auto volatile setInputState = &retro_set_input_state;
-        NSLog(@"[N64] Libretro API=%u linked=%d", apiVersion(), initCore && deinitCore && runCore && loadGame && unloadGame && setEnvironment && setVideo && setAudio && setAudioBatch && setInputPoll && setInputState);
+        auto volatile setControllerDevice = &retro_set_controller_port_device;
+        NSLog(@"[N64] Libretro API=%u linked=%d saveStates=%d",
+              apiVersion(),
+              initCore && deinitCore && runCore && loadGame && unloadGame &&
+              setEnvironment && setVideo && setAudio && setAudioBatch &&
+              setInputPoll && setInputState && setControllerDevice,
+              serializeSize && serialize && unserialize);
     }
     return self;
 }
@@ -205,6 +219,10 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
     retro_init();
     _initialized = YES;
 
+    // Tell the core that a standard RetroPad is connected on port zero.
+    // The frontend still supplies both analog axes and digital button states.
+    retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
+
     retro_game_info game = {};
     game.path = path.fileSystemRepresentation;
     game.data = rom.bytes;
@@ -215,12 +233,13 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
         gActiveBridge = nil;
         [_audioPlayer stop];
         [_audioEngine stop];
-        if (error) *error = [NSError errorWithDomain:@"N64Emulator" code:1003
-            userInfo:@{NSLocalizedDescriptionKey: @"O núcleo não conseguiu abrir esta ROM. Confira se o arquivo é uma ROM N64 válida e tente novamente."}];
+        if (error) *error = n64_bridge_error(1003, @"O núcleo não conseguiu abrir esta ROM. Confira se o arquivo é uma ROM N64 válida e tente novamente.");
         return NO;
     }
 
     _buttons.store(0);
+    _analogX.store(0);
+    _analogY.store(0);
     _paused.store(false);
     _running.store(true);
     NSLog(@"[N64] ROM carregada: %@ (%lu bytes)", path.lastPathComponent, (unsigned long)rom.length);
@@ -232,7 +251,7 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
 }
 
 - (void)setButton:(N64Button)button pressed:(BOOL)pressed {
-    if (button < N64ButtonUp || button > N64ButtonZ) return;
+    if (button < N64ButtonUp || button > N64ButtonR) return;
     const unsigned short mask = (unsigned short)(1u << button);
     if (pressed) _buttons.fetch_or(mask);
     else _buttons.fetch_and((unsigned short)~mask);
@@ -244,15 +263,18 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
 }
 
 - (int16_t)inputForDevice:(unsigned)device index:(unsigned)index identifier:(unsigned)identifier {
-    if (index != 0) return 0;
     const unsigned short state = _buttons.load();
     auto down = [state](N64Button button) { return (state & (1u << button)) != 0; };
 
-    if (device == RETRO_DEVICE_ANALOG && identifier <= RETRO_DEVICE_ID_ANALOG_Y) {
-        // Left stick = movimento livre; right stick = C-buttons/câmera.
+    // Libretro uses index 0 for the left stick and index 1 for the right stick.
+    // Do not reject index 1 before checking the requested analog stick.
+    if (device == RETRO_DEVICE_ANALOG) {
+        if (identifier > RETRO_DEVICE_ID_ANALOG_Y) return 0;
+
         if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT) {
             return identifier == RETRO_DEVICE_ID_ANALOG_X ? _analogX.load() : _analogY.load();
         }
+
         if (index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) {
             if (identifier == RETRO_DEVICE_ID_ANALOG_X) {
                 if (down(N64ButtonCLeft)) return -32767;
@@ -264,30 +286,98 @@ static int16_t n64_input_state(unsigned port, unsigned device, unsigned index, u
         }
         return 0;
     }
-    if (device != RETRO_DEVICE_JOYPAD) return 0;
+
+    if (device != RETRO_DEVICE_JOYPAD || index != 0) return 0;
+
+    // Also expose the stick as digital directions. Some games poll only the
+    // RetroPad D-pad; this fallback keeps movement working in those titles.
+    const int16_t axisX = _analogX.load();
+    const int16_t axisY = _analogY.load();
+    const int16_t deadzone = 8500;
 
     bool pressed = false;
     switch (identifier) {
-        case RETRO_DEVICE_ID_JOYPAD_UP: pressed = down(N64ButtonUp); break;
-        case RETRO_DEVICE_ID_JOYPAD_DOWN: pressed = down(N64ButtonDown); break;
-        case RETRO_DEVICE_ID_JOYPAD_LEFT: pressed = down(N64ButtonLeft); break;
-        case RETRO_DEVICE_ID_JOYPAD_RIGHT: pressed = down(N64ButtonRight); break;
+        case RETRO_DEVICE_ID_JOYPAD_UP:
+            pressed = down(N64ButtonUp) || axisY < -deadzone; break;
+        case RETRO_DEVICE_ID_JOYPAD_DOWN:
+            pressed = down(N64ButtonDown) || axisY > deadzone; break;
+        case RETRO_DEVICE_ID_JOYPAD_LEFT:
+            pressed = down(N64ButtonLeft) || axisX < -deadzone; break;
+        case RETRO_DEVICE_ID_JOYPAD_RIGHT:
+            pressed = down(N64ButtonRight) || axisX > deadzone; break;
         case RETRO_DEVICE_ID_JOYPAD_B: pressed = down(N64ButtonA); break;
         case RETRO_DEVICE_ID_JOYPAD_Y: pressed = down(N64ButtonB); break;
+        case RETRO_DEVICE_ID_JOYPAD_X: pressed = down(N64ButtonCUp); break;
+        case RETRO_DEVICE_ID_JOYPAD_A: pressed = down(N64ButtonCDown); break;
+        case RETRO_DEVICE_ID_JOYPAD_L: pressed = down(N64ButtonCLeft); break;
+        case RETRO_DEVICE_ID_JOYPAD_R: pressed = down(N64ButtonCRight); break;
         case RETRO_DEVICE_ID_JOYPAD_START: pressed = down(N64ButtonStart); break;
+        case RETRO_DEVICE_ID_JOYPAD_SELECT: pressed = down(N64ButtonL); break;
         case RETRO_DEVICE_ID_JOYPAD_L2: pressed = down(N64ButtonZ); break;
+        case RETRO_DEVICE_ID_JOYPAD_R2: pressed = down(N64ButtonR); break;
         case RETRO_DEVICE_ID_JOYPAD_MASK:
-            return (down(N64ButtonUp) ? (1 << RETRO_DEVICE_ID_JOYPAD_UP) : 0) |
-                   (down(N64ButtonDown) ? (1 << RETRO_DEVICE_ID_JOYPAD_DOWN) : 0) |
-                   (down(N64ButtonLeft) ? (1 << RETRO_DEVICE_ID_JOYPAD_LEFT) : 0) |
-                   (down(N64ButtonRight) ? (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT) : 0) |
+            return (down(N64ButtonUp) || axisY < -deadzone ? (1 << RETRO_DEVICE_ID_JOYPAD_UP) : 0) |
+                   (down(N64ButtonDown) || axisY > deadzone ? (1 << RETRO_DEVICE_ID_JOYPAD_DOWN) : 0) |
+                   (down(N64ButtonLeft) || axisX < -deadzone ? (1 << RETRO_DEVICE_ID_JOYPAD_LEFT) : 0) |
+                   (down(N64ButtonRight) || axisX > deadzone ? (1 << RETRO_DEVICE_ID_JOYPAD_RIGHT) : 0) |
                    (down(N64ButtonA) ? (1 << RETRO_DEVICE_ID_JOYPAD_B) : 0) |
                    (down(N64ButtonB) ? (1 << RETRO_DEVICE_ID_JOYPAD_Y) : 0) |
+                   (down(N64ButtonCUp) ? (1 << RETRO_DEVICE_ID_JOYPAD_X) : 0) |
+                   (down(N64ButtonCDown) ? (1 << RETRO_DEVICE_ID_JOYPAD_A) : 0) |
+                   (down(N64ButtonCLeft) ? (1 << RETRO_DEVICE_ID_JOYPAD_L) : 0) |
+                   (down(N64ButtonCRight) ? (1 << RETRO_DEVICE_ID_JOYPAD_R) : 0) |
                    (down(N64ButtonStart) ? (1 << RETRO_DEVICE_ID_JOYPAD_START) : 0) |
-                   (down(N64ButtonZ) ? (1 << RETRO_DEVICE_ID_JOYPAD_L2) : 0);
+                   (down(N64ButtonL) ? (1 << RETRO_DEVICE_ID_JOYPAD_SELECT) : 0) |
+                   (down(N64ButtonZ) ? (1 << RETRO_DEVICE_ID_JOYPAD_L2) : 0) |
+                   (down(N64ButtonR) ? (1 << RETRO_DEVICE_ID_JOYPAD_R2) : 0);
         default: break;
     }
     return pressed ? 1 : 0;
+}
+
+- (BOOL)saveStateToPath:(NSString *)path error:(NSError **)error {
+    if (!_running.load()) {
+        if (error) *error = n64_bridge_error(1100, @"Abra um jogo antes de salvar o estado.");
+        return NO;
+    }
+
+    const size_t stateSize = retro_serialize_size();
+    const size_t maxStateSize = 128u * 1024u * 1024u;
+    if (stateSize == 0 || stateSize > maxStateSize) {
+        if (error) *error = n64_bridge_error(1101, @"Este núcleo não disponibilizou um tamanho válido para o save state.");
+        return NO;
+    }
+
+    NSMutableData *state = [NSMutableData dataWithLength:(NSUInteger)stateSize];
+    if (!state || !retro_serialize(state.mutableBytes, stateSize)) {
+        if (error) *error = n64_bridge_error(1102, @"O núcleo não conseguiu criar o save state neste momento.");
+        return NO;
+    }
+
+    return [state writeToFile:path options:NSDataWritingAtomic error:error];
+}
+
+- (BOOL)loadStateFromPath:(NSString *)path error:(NSError **)error {
+    if (!_running.load()) {
+        if (error) *error = n64_bridge_error(1110, @"Abra o jogo correspondente antes de carregar o estado.");
+        return NO;
+    }
+
+    NSData *state = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:error];
+    if (!state) return NO;
+
+    const size_t expectedSize = retro_serialize_size();
+    const size_t maxStateSize = 128u * 1024u * 1024u;
+    if (expectedSize == 0 || state.length == 0 || state.length > maxStateSize || state.length != expectedSize) {
+        if (error) *error = n64_bridge_error(1111, @"Este arquivo não corresponde ao tamanho de estado esperado para o jogo/núcleo atual.");
+        return NO;
+    }
+
+    if (!retro_unserialize(state.bytes, state.length)) {
+        if (error) *error = n64_bridge_error(1112, @"O núcleo recusou este save state. Ele pode estar corrompido ou ser de outra versão.");
+        return NO;
+    }
+    return YES;
 }
 
 - (void)publishVideo:(const void *)data width:(unsigned)width height:(unsigned)height pitch:(size_t)pitch {

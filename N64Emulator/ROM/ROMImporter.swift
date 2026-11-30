@@ -30,25 +30,32 @@ enum ROMImporter {
         case "z64", "n64":
             let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             guard Int64(size) <= maxROMSize else { throw ROMImportError.tooLarge }
-            let target = folder.appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension(source.pathExtension.lowercased())
-            try FileManager.default.copyItem(at: source, to: target)
+            let target = uniqueDestination(
+                in: folder,
+                baseName: source.deletingPathExtension().lastPathComponent,
+                extension: source.pathExtension.lowercased()
+            )
+            try source.copyItem(to: target)
             return target
 
         case "zip":
             let archive = try Archive(url: source, accessMode: .read)
             for entry in archive {
+                let entryURL = URL(fileURLWithPath: entry.path)
                 let components = entry.path.split(separator: "/")
                 guard entry.type == .file,
                       !entry.path.hasPrefix("/"),
                       !components.contains(".."),
                       entry.uncompressedSize > 0,
                       entry.uncompressedSize <= UInt(maxROMSize),
-                      ["z64", "n64"].contains(URL(fileURLWithPath: entry.path).pathExtension.lowercased())
+                      ["z64", "n64"].contains(entryURL.pathExtension.lowercased())
                 else { continue }
 
-                let ext = URL(fileURLWithPath: entry.path).pathExtension.lowercased()
-                let target = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+                let target = uniqueDestination(
+                    in: folder,
+                    baseName: entryURL.deletingPathExtension().lastPathComponent,
+                    extension: entryURL.pathExtension.lowercased()
+                )
                 _ = try archive.extract(entry, to: target)
                 return target
             }
@@ -57,5 +64,19 @@ enum ROMImporter {
         default:
             throw ROMImportError.unsupportedFormat
         }
+    }
+
+    private static func uniqueDestination(in folder: URL, baseName: String, extension fileExtension: String) -> URL {
+        let cleanedName = baseName.isEmpty ? "Nintendo-64-Game" : baseName
+        var candidate = folder.appendingPathComponent(cleanedName).appendingPathExtension(fileExtension)
+        var suffix = 2
+
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder
+                .appendingPathComponent("\(cleanedName)-\(suffix)")
+                .appendingPathExtension(fileExtension)
+            suffix += 1
+        }
+        return candidate
     }
 }
