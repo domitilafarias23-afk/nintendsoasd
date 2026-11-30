@@ -29,6 +29,20 @@ jobs:
           rm -rf mupen64plus-rsp-paraLLEl/lightning/gnulib
           test -f Makefile
           test -f Makefile.common
+          # The bundled libpng has a legacy Apple check that treats every
+          # TARGET_OS_MAC target (including modern iOS/Clang) as classic
+          # CodeWarrior and tries to include the nonexistent <fp.h>.
+          # On Apple Clang, use the standard <math.h> path instead.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("custom/dependencies/libpng/pngpriv.h")
+          s = p.read_text()
+          old = "defined(THINK_C) || defined(__SC__) || defined(TARGET_OS_MAC)"
+          new = "defined(THINK_C) || defined(__SC__) || (defined(TARGET_OS_MAC) && !defined(__APPLE__))"
+          if old not in s:
+              raise SystemExit("Expected legacy libpng Apple condition was not found")
+          p.write_text(s.replace(old, new, 1))
+          PY
 
       - name: Build static iOS ARM64 core (GLES3)
         working-directory: core
