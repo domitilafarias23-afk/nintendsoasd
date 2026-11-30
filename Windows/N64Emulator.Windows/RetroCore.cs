@@ -335,7 +335,7 @@ internal sealed class RetroCore : IDisposable
         // native module mapped and may deny writes to that file; never overwrite a
         // shared DLL path while another emulator instance may still be using it.
         string path = Path.Combine(folder,
-            $"mupen64plus_next_libretro-{Environment.ProcessId}-{Guid.NewGuid():N}.dll");
+            $"mupen64plus_next_libretro-{System.Environment.ProcessId}-{Guid.NewGuid():N}.dll");
 
         using Stream? source = Assembly.GetExecutingAssembly()
             .GetManifestResourceStream("N64Emulator.Mupen64Plus.dll");
