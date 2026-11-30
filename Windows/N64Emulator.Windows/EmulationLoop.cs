@@ -139,6 +139,9 @@ internal sealed class EmulationLoop : IDisposable
             {
                 InvokeAsync(() =>
                 {
+                    // Stop the frame loop before unloading native code. Otherwise
+                    // the worker could start one more retro_run after Dispose().
+                    _running = false;
                     shutdown();
                     return true;
                 }).GetAwaiter().GetResult();
