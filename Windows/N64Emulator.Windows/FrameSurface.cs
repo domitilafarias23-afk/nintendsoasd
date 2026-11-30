@@ -17,6 +17,8 @@ internal sealed class FrameSurface : Control
 
     public FrameSurface()
     {
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
         BackColor = Color.Black;
         Dock = DockStyle.Fill;
         DoubleBuffered = true;
