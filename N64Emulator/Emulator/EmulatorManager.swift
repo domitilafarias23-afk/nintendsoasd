@@ -58,7 +58,7 @@ final class EmulatorManager: ObservableObject {
     func stop() {
         frameTimer?.cancel()
         frameTimer = nil
-        bridge.stop()
+        frameQueue.sync { bridge.stop() }
         isRunning = false
         isPaused = false
         currentFrame = nil
