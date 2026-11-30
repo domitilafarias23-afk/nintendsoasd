@@ -54,6 +54,14 @@ internal sealed class RetroCore : IDisposable
     private delegate IntPtr GetNativeLogCallback();
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate uint InvokeNativeVoid(
+        IntPtr function,
+        out IntPtr exceptionAddress,
+        IntPtr stackFrames,
+        uint stackCapacity,
+        out uint stackCount);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void SetEnvironment(EnvironmentCallback callback);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -159,6 +167,9 @@ internal sealed class RetroCore : IDisposable
     private IntPtr _library;
     private IntPtr _logBridgeLibrary;
     private IntPtr _nativeLogCallback;
+    private InvokeNativeVoid? _invokeNativeVoid;
+    private IntPtr _runCorePointer;
+    private bool _nativeFaulted;
     private IntPtr _systemDirectory;
     private IntPtr _saveDirectory;
     private GCHandle _romPin;
@@ -255,7 +266,46 @@ internal sealed class RetroCore : IDisposable
         StartAudio();
     }
 
-    public void RunFrame() => _runCore?.Invoke();
+    public void RunFrame()
+    {
+        if (_runCorePointer == IntPtr.Zero || _invokeNativeVoid is null)
+            throw new InvalidOperationException("O núcleo não está pronto para executar.");
+
+        const uint maxFrames = 24;
+        IntPtr framesBuffer = Marshal.AllocHGlobal(checked((int)maxFrames * IntPtr.Size));
+        try
+        {
+            uint exceptionCode = _invokeNativeVoid(
+                _runCorePointer,
+                out IntPtr exceptionAddress,
+                framesBuffer,
+                maxFrames,
+                out uint frameCount);
+
+            if (exceptionCode == 0)
+                return;
+
+            _nativeFaulted = true;
+            var frames = new List<string>();
+            uint safeCount = Math.Min(frameCount, maxFrames);
+            for (uint i = 0; i < safeCount; i++)
+            {
+                IntPtr address = Marshal.ReadIntPtr(framesBuffer, checked((int)i * IntPtr.Size));
+                if (address != IntPtr.Zero)
+                    frames.Add($"0x{unchecked((ulong)address.ToInt64()):X16}");
+            }
+
+            string stack = frames.Count == 0 ? "(pilha indisponível)" : string.Join(" -> ", frames);
+            throw new InvalidOperationException(
+                $"Falha nativa dentro de retro_run. Código: 0x{exceptionCode:X8}; " +
+                $"endereço: 0x{unchecked((ulong)exceptionAddress.ToInt64()):X16}; " +
+                $"pilha: {stack}. O núcleo foi interrompido para manter a janela aberta.");
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(framesBuffer);
+        }
+    }
 
     public byte[] Serialize()
     {
@@ -309,6 +359,9 @@ internal sealed class RetroCore : IDisposable
         if (_nativeLogCallback == IntPtr.Zero)
             throw new InvalidOperationException("A ponte nativa de log não forneceu um callback válido.");
 
+        _invokeNativeVoid = Marshal.GetDelegateForFunctionPointer<InvokeNativeVoid>(
+            NativeLibrary.GetExport(_logBridgeLibrary, "retro_log_bridge_invoke_void"));
+
         string corePath = ExtractCoreDll();
         _library = NativeLibrary.Load(corePath);
 
@@ -321,6 +374,7 @@ internal sealed class RetroCore : IDisposable
         _initCore = Export<InitCore>("retro_init");
         _deinitCore = Export<DeinitCore>("retro_deinit");
         _runCore = Export<RunCore>("retro_run");
+        _runCorePointer = NativeLibrary.GetExport(_library, "retro_run");
         _loadGame = Export<LoadGame>("retro_load_game");
         _unloadGame = Export<UnloadGame>("retro_unload_game");
         _setControllerPortDevice = Export<SetControllerPortDevice>("retro_set_controller_port_device");
@@ -597,6 +651,12 @@ internal sealed class RetroCore : IDisposable
 
     public void Dispose()
     {
+        // After an access violation inside native retro_run, do not call back
+        // into a potentially corrupted core during teardown. Let Windows reclaim
+        // the remaining native resources when the frontend exits.
+        if (_nativeFaulted)
+            return;
+
         if (_gameLoaded)
         {
             try { _unloadGame?.Invoke(); } catch { }
