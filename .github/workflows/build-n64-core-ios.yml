@@ -2,6 +2,9 @@ name: Build Mupen64Plus-Next iOS Core
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - work/n64-ios-core-integration
 
 jobs:
   build-ios-arm64-core:
