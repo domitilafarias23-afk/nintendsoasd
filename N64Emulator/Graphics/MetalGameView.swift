@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Displays the software-rendered XRGB8888 frames delivered by the Libretro core.
 struct MetalGameView: View {
