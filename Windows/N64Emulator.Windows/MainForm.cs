@@ -46,6 +46,7 @@ internal sealed class MainForm : Form
     private DateTime _lastMetricsAt = DateTime.UtcNow;
     private TimeSpan _lastCpuTime;
     private bool _hasRunMetrics;
+    private bool _coreFaulted;
 
     public MainForm()
     {
@@ -243,7 +244,8 @@ internal sealed class MainForm : Form
                 {
                     BeginInvoke(new Action(() =>
                     {
-                        _status.Text = "O núcleo parou. Consulte o arquivo de diagnóstico.";
+                        _coreFaulted = true;
+                        _status.Text = "Falha nativa no núcleo. Consulte o diagnóstico.";
                         string logPath = WriteCrashReport(ex);
                         MessageBox.Show(this,
                             "O núcleo do jogo parou de executar. Não fechei o programa para você poder conferir o diagnóstico.\\n\\n" +
@@ -260,6 +262,7 @@ internal sealed class MainForm : Form
             _saveDirectory = BuildSaveDirectory(romPath);
             Directory.CreateDirectory(_saveDirectory);
 
+            _coreFaulted = false;
             _videoFrames = 0;
             _lastVideoFrames = 0;
             _lastMetricsAt = DateTime.UtcNow;
@@ -433,7 +436,7 @@ internal sealed class MainForm : Form
 
     private void UpdatePerformanceHud()
     {
-        if (_core is null || _loop is null || !_settings.ShowHUD) return;
+        if (_core is null || _loop is null || !_settings.ShowHUD || _coreFaulted) return;
 
         DateTime now = DateTime.UtcNow;
         double elapsed = Math.Max(0.1, (now - _lastMetricsAt).TotalSeconds);
@@ -482,10 +485,10 @@ internal sealed class MainForm : Form
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, "emulator-error-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
         File.WriteAllText(path,
-            "N64 Emulator diagnostic report\\r\\n" +
-            "Date: " + DateTime.Now.ToString("O") + "\\r\\n" +
-            "OS: " + Environment.OSVersion + "\\r\\n" +
-            "64-bit process: " + Environment.Is64BitProcess + "\\r\\n\\r\\n" +
+            "N64 Emulator diagnostic report\r\n" +
+            "Date: " + DateTime.Now.ToString("O") + "\r\n" +
+            "OS: " + Environment.OSVersion + "\r\n" +
+            "64-bit process: " + Environment.Is64BitProcess + "\r\n\r\n" +
             exception);
         return path;
     }
