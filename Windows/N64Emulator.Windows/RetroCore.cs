@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using NAudio.Wave;
@@ -24,6 +25,10 @@ internal sealed class RetroCore : IDisposable
     private const uint EnvironmentSetCoreOptionsV2 = 67;
     private const uint EnvironmentSetCoreOptionsV2Intl = 68;
     private const uint PixelFormatXRGB8888 = 1;
+    private const uint LoadWithAlteredSearchPath = 0x00000008;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr LoadLibraryEx(string fileName, IntPtr fileHandle, uint flags);
 
     private const uint DeviceJoypad = 1;
     private const uint DeviceAnalog = 5;
@@ -62,6 +67,25 @@ internal sealed class RetroCore : IDisposable
         out uint stackCount);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate uint InvokeNativeVoidArg(
+        IntPtr function,
+        IntPtr argument,
+        out IntPtr exceptionAddress,
+        IntPtr stackFrames,
+        uint stackCapacity,
+        out uint stackCount);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate uint InvokeNativeBoolArg(
+        IntPtr function,
+        IntPtr argument,
+        out int result,
+        out IntPtr exceptionAddress,
+        IntPtr stackFrames,
+        uint stackCapacity,
+        out uint stackCount);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void SetEnvironment(EnvironmentCallback callback);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -80,22 +104,6 @@ internal sealed class RetroCore : IDisposable
     private delegate void SetInputState(InputStateCallback callback);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void InitCore();
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void DeinitCore();
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void RunCore();
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    [return: MarshalAs(UnmanagedType.I1)]
-    private delegate bool LoadGame(IntPtr gameInfo);
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void UnloadGame();
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void SetControllerPortDevice(uint port, uint device);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -108,9 +116,6 @@ internal sealed class RetroCore : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.I1)]
     private delegate bool RetroUnserializeFn(IntPtr data, UIntPtr size);
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void GetSystemAVInfo(IntPtr info);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RetroVariable
@@ -168,7 +173,14 @@ internal sealed class RetroCore : IDisposable
     private IntPtr _logBridgeLibrary;
     private IntPtr _nativeLogCallback;
     private InvokeNativeVoid? _invokeNativeVoid;
+    private InvokeNativeVoidArg? _invokeNativeVoidArg;
+    private InvokeNativeBoolArg? _invokeNativeBoolArg;
     private IntPtr _runCorePointer;
+    private IntPtr _initCorePointer;
+    private IntPtr _deinitCorePointer;
+    private IntPtr _loadGamePointer;
+    private IntPtr _unloadGamePointer;
+    private IntPtr _getSystemAVInfoPointer;
     private bool _nativeFaulted;
     private IntPtr _systemDirectory;
     private IntPtr _saveDirectory;
@@ -185,16 +197,10 @@ internal sealed class RetroCore : IDisposable
     private SetAudioSampleBatch? _setAudioSampleBatch;
     private SetInputPoll? _setInputPoll;
     private SetInputState? _setInputState;
-    private InitCore? _initCore;
-    private DeinitCore? _deinitCore;
-    private RunCore? _runCore;
-    private LoadGame? _loadGame;
-    private UnloadGame? _unloadGame;
     private SetControllerPortDevice? _setControllerPortDevice;
     private SerializeSize? _serializeSize;
     private RetroSerializeFn? _serialize;
     private RetroUnserializeFn? _unserialize;
-    private GetSystemAVInfo? _getSystemAVInfo;
 
     public event Action<byte[], int, int, int>? FrameAvailable;
     public double TargetFPS { get; private set; } = 60.0;
@@ -228,7 +234,7 @@ internal sealed class RetroCore : IDisposable
         _setInputPoll!(_inputPollCallback);
         _setInputState!(_inputStateCallback);
 
-        _initCore!();
+        InvokeNativeVoidChecked(_initCorePointer, "retro_init");
         _initialized = true;
         _setControllerPortDevice!(0, DeviceJoypad);
 
@@ -248,8 +254,8 @@ internal sealed class RetroCore : IDisposable
         try
         {
             Marshal.StructureToPtr(info, infoPointer, false);
-            if (!_loadGame!(infoPointer))
-                throw new InvalidOperationException("O Mupen64Plus-Next recusou a ROM. Verifique se o arquivo é uma ROM N64 válida.");
+            if (!InvokeNativeBoolArgChecked(_loadGamePointer, infoPointer, "retro_load_game"))
+                throw new InvalidOperationException("O Mupen64Plus-Next recusou a ROM. Verifique se o arquivo é uma ROM N64 válida e completa.");
             _gameLoaded = true;
         }
         catch
@@ -266,45 +272,76 @@ internal sealed class RetroCore : IDisposable
         StartAudio();
     }
 
-    public void RunFrame()
+    public void RunFrame() => InvokeNativeVoidChecked(_runCorePointer, "retro_run");
+
+    private void InvokeNativeVoidChecked(IntPtr function, string operation, IntPtr argument = default)
     {
-        if (_runCorePointer == IntPtr.Zero || _invokeNativeVoid is null)
-            throw new InvalidOperationException("O núcleo não está pronto para executar.");
+        if (function == IntPtr.Zero || _invokeNativeVoid is null || _invokeNativeVoidArg is null)
+            throw new InvalidOperationException($"O núcleo não exportou a função necessária para {operation}.");
 
         const uint maxFrames = 24;
         IntPtr framesBuffer = Marshal.AllocHGlobal(checked((int)maxFrames * IntPtr.Size));
         try
         {
-            uint exceptionCode = _invokeNativeVoid(
-                _runCorePointer,
-                out IntPtr exceptionAddress,
-                framesBuffer,
-                maxFrames,
-                out uint frameCount);
+            IntPtr exceptionAddress;
+            uint frameCount;
+            uint code = argument == IntPtr.Zero
+                ? _invokeNativeVoid(function, out exceptionAddress, framesBuffer, maxFrames, out frameCount)
+                : _invokeNativeVoidArg(function, argument, out exceptionAddress, framesBuffer, maxFrames, out frameCount);
 
-            if (exceptionCode == 0)
-                return;
-
-            _nativeFaulted = true;
-            var frames = new List<string>();
-            uint safeCount = Math.Min(frameCount, maxFrames);
-            for (uint i = 0; i < safeCount; i++)
-            {
-                IntPtr address = Marshal.ReadIntPtr(framesBuffer, checked((int)i * IntPtr.Size));
-                if (address != IntPtr.Zero)
-                    frames.Add($"0x{unchecked((ulong)address.ToInt64()):X16}");
-            }
-
-            string stack = frames.Count == 0 ? "(pilha indisponível)" : string.Join(" -> ", frames);
-            throw new InvalidOperationException(
-                $"Falha nativa dentro de retro_run. Código: 0x{exceptionCode:X8}; " +
-                $"endereço: 0x{unchecked((ulong)exceptionAddress.ToInt64()):X16}; " +
-                $"pilha: {stack}. O núcleo foi interrompido para manter a janela aberta.");
+            if (code != 0)
+                throw CreateNativeFault(operation, code, exceptionAddress, framesBuffer, frameCount, maxFrames);
         }
         finally
         {
             Marshal.FreeHGlobal(framesBuffer);
         }
+    }
+
+    private bool InvokeNativeBoolArgChecked(IntPtr function, IntPtr argument, string operation)
+    {
+        if (function == IntPtr.Zero || _invokeNativeBoolArg is null)
+            throw new InvalidOperationException($"O núcleo não exportou a função necessária para {operation}.");
+
+        const uint maxFrames = 24;
+        IntPtr framesBuffer = Marshal.AllocHGlobal(checked((int)maxFrames * IntPtr.Size));
+        try
+        {
+            uint code = _invokeNativeBoolArg(function, argument, out int result,
+                out IntPtr exceptionAddress, framesBuffer, maxFrames, out uint frameCount);
+
+            if (code != 0)
+                throw CreateNativeFault(operation, code, exceptionAddress, framesBuffer, frameCount, maxFrames);
+
+            return result != 0;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(framesBuffer);
+        }
+    }
+
+    private InvalidOperationException CreateNativeFault(
+        string operation, uint code, IntPtr exceptionAddress, IntPtr framesBuffer,
+        uint frameCount, uint maxFrames)
+    {
+        _nativeFaulted = true;
+        var frames = new List<string>();
+        uint safeCount = Math.Min(frameCount, maxFrames);
+        for (uint i = 0; i < safeCount; i++)
+        {
+            IntPtr address = Marshal.ReadIntPtr(framesBuffer, checked((int)i * IntPtr.Size));
+            if (address != IntPtr.Zero)
+                frames.Add($"0x{unchecked((ulong)address.ToInt64()):X16}");
+        }
+
+        string addressText = exceptionAddress == IntPtr.Zero
+            ? "(indisponível)"
+            : $"0x{unchecked((ulong)exceptionAddress.ToInt64()):X16}";
+        string stack = frames.Count == 0 ? "(pilha indisponível)" : string.Join(" -> ", frames);
+        return new InvalidOperationException(
+            $"Falha nativa durante {operation}. Código: 0x{code:X8}; endereço: {addressText}; pilha: {stack}. " +
+            "O núcleo foi interrompido para preservar o programa.");
     }
 
     public byte[] Serialize()
@@ -361,9 +398,21 @@ internal sealed class RetroCore : IDisposable
 
         _invokeNativeVoid = Marshal.GetDelegateForFunctionPointer<InvokeNativeVoid>(
             NativeLibrary.GetExport(_logBridgeLibrary, "retro_log_bridge_invoke_void"));
+        _invokeNativeVoidArg = Marshal.GetDelegateForFunctionPointer<InvokeNativeVoidArg>(
+            NativeLibrary.GetExport(_logBridgeLibrary, "retro_log_bridge_invoke_void_arg"));
+        _invokeNativeBoolArg = Marshal.GetDelegateForFunctionPointer<InvokeNativeBoolArg>(
+            NativeLibrary.GetExport(_logBridgeLibrary, "retro_log_bridge_invoke_bool_arg"));
 
         string corePath = ExtractCoreDll();
-        _library = NativeLibrary.Load(corePath);
+        _ = ExtractEmbeddedDll("N64Emulator.LibWinPThread.dll", "libwinpthread-1.dll");
+        _library = LoadLibraryEx(corePath, IntPtr.Zero, LoadWithAlteredSearchPath);
+        if (_library == IntPtr.Zero)
+        {
+            int error = Marshal.GetLastWin32Error();
+            throw new Win32Exception(error,
+                $"Não foi possível carregar a DLL Mupen64Plus-Next ou uma dependência dela. " +
+                $"Erro do Windows {error}. O runtime libwinpthread-1.dll foi extraído junto ao núcleo.");
+        }
 
         _setEnvironment = Export<SetEnvironment>("retro_set_environment");
         _setVideoRefresh = Export<SetVideoRefresh>("retro_set_video_refresh");
@@ -371,17 +420,16 @@ internal sealed class RetroCore : IDisposable
         _setAudioSampleBatch = Export<SetAudioSampleBatch>("retro_set_audio_sample_batch");
         _setInputPoll = Export<SetInputPoll>("retro_set_input_poll");
         _setInputState = Export<SetInputState>("retro_set_input_state");
-        _initCore = Export<InitCore>("retro_init");
-        _deinitCore = Export<DeinitCore>("retro_deinit");
-        _runCore = Export<RunCore>("retro_run");
+        _initCorePointer = NativeLibrary.GetExport(_library, "retro_init");
+        _deinitCorePointer = NativeLibrary.GetExport(_library, "retro_deinit");
         _runCorePointer = NativeLibrary.GetExport(_library, "retro_run");
-        _loadGame = Export<LoadGame>("retro_load_game");
-        _unloadGame = Export<UnloadGame>("retro_unload_game");
+        _loadGamePointer = NativeLibrary.GetExport(_library, "retro_load_game");
+        _unloadGamePointer = NativeLibrary.GetExport(_library, "retro_unload_game");
         _setControllerPortDevice = Export<SetControllerPortDevice>("retro_set_controller_port_device");
         _serializeSize = Export<SerializeSize>("retro_serialize_size");
         _serialize = Export<RetroSerializeFn>("retro_serialize");
         _unserialize = Export<RetroUnserializeFn>("retro_unserialize");
-        _getSystemAVInfo = Export<GetSystemAVInfo>("retro_get_system_av_info");
+        _getSystemAVInfoPointer = NativeLibrary.GetExport(_library, "retro_get_system_av_info");
     }
 
     private T Export<T>(string symbol) where T : Delegate =>
@@ -448,7 +496,7 @@ internal sealed class RetroCore : IDisposable
         IntPtr buffer = Marshal.AllocHGlobal(Marshal.SizeOf<RetroSystemAVInfo>());
         try
         {
-            _getSystemAVInfo!(buffer);
+            InvokeNativeVoidChecked(_getSystemAVInfoPointer, "retro_get_system_av_info", buffer);
             var info = Marshal.PtrToStructure<RetroSystemAVInfo>(buffer);
             if (info.Timing.FPS > 1 && info.Timing.FPS < 121)
                 TargetFPS = info.Timing.FPS;
@@ -659,12 +707,14 @@ internal sealed class RetroCore : IDisposable
 
         if (_gameLoaded)
         {
-            try { _unloadGame?.Invoke(); } catch { }
+            try { InvokeNativeVoidChecked(_unloadGamePointer, "retro_unload_game"); }
+            catch { _nativeFaulted = true; return; }
             _gameLoaded = false;
         }
         if (_initialized)
         {
-            try { _deinitCore?.Invoke(); } catch { }
+            try { InvokeNativeVoidChecked(_deinitCorePointer, "retro_deinit"); }
+            catch { _nativeFaulted = true; return; }
             _initialized = false;
         }
 
