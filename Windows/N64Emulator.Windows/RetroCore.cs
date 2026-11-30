@@ -513,7 +513,7 @@ internal sealed class RetroCore : IDisposable
     {
         if (key.EndsWith("-rdp-plugin", StringComparison.Ordinal)) return "angrylion";
         if (key.EndsWith("-rsp-plugin", StringComparison.Ordinal)) return "hle";
-        if (key.EndsWith("-cpucore", StringComparison.Ordinal)) return "dynamic_recompiler";
+        if (key.EndsWith("-cpucore", StringComparison.Ordinal)) return "cached_interpreter";
         if (key.EndsWith("-astick-deadzone", StringComparison.Ordinal)) return "5";
         if (key.EndsWith("-astick-sensitivity", StringComparison.Ordinal)) return "100";
         if (key.EndsWith("-alt-map", StringComparison.Ordinal)) return "True";
