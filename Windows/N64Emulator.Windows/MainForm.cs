@@ -279,7 +279,13 @@ internal sealed class MainForm : Form
         catch (Exception ex)
         {
             StopCurrentGame();
-            MessageBox.Show(this, ex.Message, "Erro ao abrir jogo", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            string reportPath = string.Empty;
+            try { reportPath = WriteCrashReport(ex); } catch { }
+            string detail = string.IsNullOrWhiteSpace(reportPath)
+                ? ex.ToString()
+                : ex.Message + Environment.NewLine + Environment.NewLine + "Diagnóstico salvo em:" +
+                  Environment.NewLine + reportPath;
+            MessageBox.Show(this, detail, "Erro ao abrir jogo", MessageBoxButtons.OK, MessageBoxIcon.Error);
             _status.Text = "Não foi possível abrir a ROM.";
         }
     }
